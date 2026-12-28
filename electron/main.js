@@ -15,8 +15,43 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 let mainWindow = null
+let splashWindow = null
+
+function createSplash() {
+  splashWindow = new BrowserWindow({
+    width: 380,
+    height: 280,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    center: true,
+    show: false,
+    icon: iconPath,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  splashWindow.loadFile(path.join(__dirname, 'splash.html'), {
+    query: { version: app.getVersion() },
+  })
+  splashWindow.once('ready-to-show', () => {
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.show()
+  })
+  splashWindow.on('closed', () => { splashWindow = null })
+}
+
+function closeSplash() {
+  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close()
+  splashWindow = null
+}
 
 function createWindow() {
+  createSplash()
   mainWindow = new BrowserWindow({
     width: 1480,
     height: 920,
@@ -35,8 +70,13 @@ function createWindow() {
     },
   })
 
-  mainWindow.once('ready-to-show', () => mainWindow.show())
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show()
+    // Laisse la fenêtre principale se peindre avant de retirer le splash
+    setTimeout(closeSplash, 250)
+  })
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('did-fail-load', () => closeSplash())
 
   if (devUrl) {
     mainWindow.loadURL(devUrl)
@@ -44,7 +84,10 @@ function createWindow() {
     mainWindow.loadFile(path.join(rootDir, 'dist', 'index.html'))
   }
 
-  mainWindow.on('closed', () => { mainWindow = null })
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    closeSplash()
+  })
 }
 
 function buildMenu() {

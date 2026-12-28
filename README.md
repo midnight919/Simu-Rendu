@@ -80,6 +80,7 @@ Le dossier `exemples/` contient `socle.stl`, `poteau.stl` et `logo.svg` pour ess
 ## Application de bureau (`electron/`, `build/`)
 
 - `electron/main.js` : fenêtre native, menu français, instance unique, chargement de `dist/index.html`, sécurité (pas de navigation externe) et enregistrement des exports dans le dossier *Téléchargements*.
+- `electron/splash.html` : écran d'accueil (splash) affiché dès le lancement avec le logo et la version, fermé automatiquement quand l'application est prête.
 - `logo.svg` : logo source (cube isométrique + monogramme SR + point de pivot), utilisé comme favicon, dans l'en-tête de l'interface et pour générer les icônes de l'application.
 - `build/icon.png` (512 px), `build/icon-16…512.png` et `build/icon.ico` : icônes Windows générées depuis `logo.svg` (`node build/make-ico.mjs` pour régénérer l'`.ico`).
 - `vite.config.js` : `base: './'` pour que `dist/` se charge correctement en `file://` dans Electron.
