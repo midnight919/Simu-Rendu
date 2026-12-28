@@ -304,6 +304,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   backdrop-filter: blur(2px);
 }
 
+/* L'ID ci-dessus est plus spécifique que .hidden : il faut le masquer explicitement */
+#loading-overlay.hidden { display: none; }
+
 .loading-card {
   display: flex;
   align-items: center;

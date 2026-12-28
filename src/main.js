@@ -135,7 +135,13 @@ function updateLoader(label, percent = null) {
 }
 
 function nextPaint() {
-  return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+  return new Promise((resolve) => {
+    let done = false
+    const finish = () => { if (!done) { done = true; resolve() } }
+    // rAF peut être suspendu quand la fenêtre est masquée : on garantit la reprise
+    setTimeout(finish, 50)
+    requestAnimationFrame(() => setTimeout(finish, 0))
+  })
 }
 
 async function withLoader(label, fn, percent = null) {
