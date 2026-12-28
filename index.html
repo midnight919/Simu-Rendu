@@ -263,6 +263,15 @@
           <span id="status-selection"></span>
         </div>
         <div id="render-badge" class="hidden">Mode rendu</div>
+        <div id="loading-overlay" class="hidden" role="status" aria-live="polite">
+          <div class="loading-card">
+            <span class="loading-spinner" aria-hidden="true"></span>
+            <div class="loading-info">
+              <div id="loading-text">Chargement…</div>
+              <div id="loading-bar" class="hidden"><span id="loading-bar-fill"></span></div>
+            </div>
+          </div>
+        </div>
       </main>
     </div>
     <script type="module" src="/src/main.js"></script>

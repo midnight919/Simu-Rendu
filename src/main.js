@@ -109,10 +109,47 @@ const el = {
   showShadows: $('show-shadows'),
   glueFlip: $('glue-flip'),
   renderBadge: $('render-badge'),
+  loadingOverlay: $('loading-overlay'),
+  loadingText: $('loading-text'),
+  loadingBar: $('loading-bar'),
+  loadingBarFill: $('loading-bar-fill'),
 }
 
 function setStatus(message) {
   el.statusText.textContent = message
+}
+
+// ---------------------------------------------------------------------------
+// Indicateur de chargement (imports, ouverture de projet, exports 3D)
+// ---------------------------------------------------------------------------
+let loadPending = 0
+
+function updateLoader(label, percent = null) {
+  if (label) el.loadingText.textContent = label
+  if (percent === null) {
+    el.loadingBar.classList.add('hidden')
+  } else {
+    el.loadingBar.classList.remove('hidden')
+    el.loadingBarFill.style.width = `${Math.max(0, Math.min(100, percent))}%`
+  }
+}
+
+function nextPaint() {
+  return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+}
+
+async function withLoader(label, fn, percent = null) {
+  loadPending += 1
+  el.loadingOverlay.classList.remove('hidden')
+  updateLoader(label, percent)
+  try {
+    // Laisse le navigateur afficher le loader avant un parsing synchrone lourd (STL/SVG)
+    await nextPaint()
+    return await fn()
+  } finally {
+    loadPending = Math.max(0, loadPending - 1)
+    if (loadPending === 0) el.loadingOverlay.classList.add('hidden')
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -494,59 +531,73 @@ function createBaseModel(name, geometry, source, options = {}) {
   return model
 }
 
-function importFiles(fileList) {
+async function importFiles(fileList) {
   const files = Array.from(fileList)
   const stls = files.filter((f) => /\.stl$/i.test(f.name))
   const svgs = files.filter((f) => /\.svg$/i.test(f.name))
   const projects = files.filter((f) => /\.(json|simurendu)$/i.test(f.name))
 
-  if (projects.length) loadProjectFile(projects[0])
-  for (const file of svgs) importSvg3dFile(file)
+  if (projects.length) await loadProjectFile(projects[0])
+  for (const file of svgs) await importSvg3dFile(file)
 
   if (!stls.length) {
     if (!svgs.length && !projects.length) setStatus('Aucun fichier STL, SVG ou projet reconnu.')
     return
   }
 
-  let remaining = stls.length
-  for (const file of stls) {
-    const reader = new FileReader()
-    reader.onload = (event) => {
-      try {
-        const buffer = event.target.result
-        const geometry = loader.parse(buffer)
-        geometry.computeBoundingBox()
-        const b = geometry.boundingBox
-        const maxDim = Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z)
-        if (state.globalScale === null && maxDim > 0) {
-          state.globalScale = 100 / maxDim
-          // les logos 3D déjà présents gardent leur taille en millimètres
-          for (const m of models) {
-            if (m.source.type === 'svg3d') m.mesh.scale.multiplyScalar(state.globalScale)
-          }
-        }
-        if (state.globalScale !== null) {
-          geometry.scale(state.globalScale, state.globalScale, state.globalScale)
-        }
-        createBaseModel(file.name, geometry, { type: 'stl', buffer })
-      } catch (err) {
-        console.error(err)
-        setStatus(`Erreur lors de la lecture de ${file.name}.`)
-      } finally {
-        remaining -= 1
-        if (remaining === 0) {
-          updateLightsForScene()
-          fitView()
+  await withLoader(`Import de ${stls.length} modèle(s) STL…`, async () => {
+    let done = 0
+    const update = (label) => {
+      updateLoader(label, (done / stls.length) * 100)
+    }
+    await Promise.all(stls.map((file) => new Promise((resolve) => {
+      const reader = new FileReader()
+      reader.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const pct = (done + e.loaded / e.total) / stls.length * 100
+          updateLoader(`${file.name} — ${Math.round(e.loaded / e.total * 100)} % (${done + 1}/${stls.length})`, pct)
         }
       }
-    }
-    reader.onerror = () => {
-      remaining -= 1
-      setStatus(`Impossible de lire ${file.name}.`)
-    }
-    reader.readAsArrayBuffer(file)
-  }
-  setStatus(`Import de ${stls.length} modèle(s) STL…`)
+      reader.onload = async (event) => {
+        try {
+          updateLoader(`Préparation de ${file.name}… (${done + 1}/${stls.length})`, (done + 0.9) / stls.length * 100)
+          await nextPaint()
+          const buffer = event.target.result
+          const geometry = loader.parse(buffer)
+          geometry.computeBoundingBox()
+          const b = geometry.boundingBox
+          const maxDim = Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z)
+          if (state.globalScale === null && maxDim > 0) {
+            state.globalScale = 100 / maxDim
+            // les logos 3D déjà présents gardent leur taille en millimètres
+            for (const m of models) {
+              if (m.source.type === 'svg3d') m.mesh.scale.multiplyScalar(state.globalScale)
+            }
+          }
+          if (state.globalScale !== null) {
+            geometry.scale(state.globalScale, state.globalScale, state.globalScale)
+          }
+          createBaseModel(file.name, geometry, { type: 'stl', buffer })
+        } catch (err) {
+          console.error(err)
+          setStatus(`Erreur lors de la lecture de ${file.name}.`)
+        } finally {
+          done += 1
+          update(`Import de ${stls.length} modèle(s) STL… (${done}/${stls.length})`)
+          resolve()
+        }
+      }
+      reader.onerror = () => {
+        done += 1
+        setStatus(`Impossible de lire ${file.name}.`)
+        update(`Import de ${stls.length} modèle(s) STL… (${done}/${stls.length})`)
+        resolve()
+      }
+      reader.readAsArrayBuffer(file)
+    })))
+    updateLightsForScene()
+    fitView()
+  }, 0)
 }
 
 el.fileInput.addEventListener('change', (e) => {
@@ -1335,25 +1386,27 @@ async function getSvgTexture(svgText) {
 }
 
 async function importSvg3dFile(file) {
-  try {
-    const text = await file.text()
-    const parsed = parseSvgShapes(text)
-    const targetSize = svgTargetSize()
-    const thicknessRatio = Number(el.svgThickness.value) / 100
-    const sizePercent = Number(el.svgScale.value)
-    const geometry = buildExtrudedSvgGeometry(
-      parsed.shapes, parsed.width, parsed.height,
-      targetSize * sizePercent / 100, thicknessRatio,
-    )
-    createBaseModel(file.name, geometry, {
-      type: 'svg3d', text, targetSize, thicknessRatio, sizePercent,
-    })
-    updateLightsForScene()
-    fitView()
-  } catch (err) {
-    console.error(err)
-    setStatus(`Erreur lors de l'import SVG 3D de ${file.name} : ${err.message}`)
-  }
+  await withLoader(`Import du logo SVG 3D « ${file.name} »…`, async () => {
+    try {
+      const text = await file.text()
+      const parsed = parseSvgShapes(text)
+      const targetSize = svgTargetSize()
+      const thicknessRatio = Number(el.svgThickness.value) / 100
+      const sizePercent = Number(el.svgScale.value)
+      const geometry = buildExtrudedSvgGeometry(
+        parsed.shapes, parsed.width, parsed.height,
+        targetSize * sizePercent / 100, thicknessRatio,
+      )
+      createBaseModel(file.name, geometry, {
+        type: 'svg3d', text, targetSize, thicknessRatio, sizePercent,
+      })
+      updateLightsForScene()
+      fitView()
+    } catch (err) {
+      console.error(err)
+      setStatus(`Erreur lors de l'import SVG 3D de ${file.name} : ${err.message}`)
+    }
+  })
 }
 
 el.svg3dInput.addEventListener('change', (e) => {
@@ -1522,42 +1575,44 @@ function syncSharedLogoUI() {
 el.svgSharedInput.addEventListener('change', async (e) => {
   const file = e.target.files[0]
   if (!file) return
-  try {
-    const text = await file.text()
-    parseSvgShapes(text)
-    const bbox = new THREE.Box3()
-    let any = false
-    for (const m of models) {
-      if (m.mesh.visible) { bbox.expandByObject(m.mesh); any = true }
+  await withLoader(`Chargement du logo multi-pièces « ${file.name} »…`, async () => {
+    try {
+      const text = await file.text()
+      parseSvgShapes(text)
+      const bbox = new THREE.Box3()
+      let any = false
+      for (const m of models) {
+        if (m.mesh.visible) { bbox.expandByObject(m.mesh); any = true }
+      }
+      const size = any
+        ? Math.max(bbox.getSize(new THREE.Vector3()).x, bbox.getSize(new THREE.Vector3()).y, 40)
+        : 200
+      const origin = any
+        ? bbox.getCenter(new THREE.Vector3()).setZ(bbox.max.z)
+        : new THREE.Vector3(0, 0, 0)
+      state.sharedLogo = {
+        svgText: text,
+        name: file.name,
+        origin: origin.toArray(),
+        normal: [0, 0, 1],
+        up: [0, 1, 0],
+        width: Math.round(size),
+        offsetU: 0,
+        offsetV: 0,
+        rotation: 0,
+        thickness: 0.4,
+        color: el.logoColor.value,
+        showPreview: true,
+      }
+      syncSharedLogoUI()
+      rebuildSharedLogo()
+      selectLogo()
+      setStatus(`Logo « ${file.name} » chargé. Cliquez sur « Placer le repère » puis ajustez taille et décalage.`)
+    } catch (err) {
+      console.error(err)
+      setStatus(`Erreur lors de la lecture de ${file.name} : ${err.message}`)
     }
-    const size = any
-      ? Math.max(bbox.getSize(new THREE.Vector3()).x, bbox.getSize(new THREE.Vector3()).y, 40)
-      : 200
-    const origin = any
-      ? bbox.getCenter(new THREE.Vector3()).setZ(bbox.max.z)
-      : new THREE.Vector3(0, 0, 0)
-    state.sharedLogo = {
-      svgText: text,
-      name: file.name,
-      origin: origin.toArray(),
-      normal: [0, 0, 1],
-      up: [0, 1, 0],
-      width: Math.round(size),
-      offsetU: 0,
-      offsetV: 0,
-      rotation: 0,
-      thickness: 0.4,
-      color: el.logoColor.value,
-      showPreview: true,
-    }
-    syncSharedLogoUI()
-    rebuildSharedLogo()
-    selectLogo()
-    setStatus(`Logo « ${file.name} » chargé. Cliquez sur « Placer le repère » puis ajustez taille et décalage.`)
-  } catch (err) {
-    console.error(err)
-    setStatus(`Erreur lors de la lecture de ${file.name} : ${err.message}`)
-  }
+  })
   el.svgSharedInput.value = ''
 })
 
@@ -1629,18 +1684,20 @@ el.logoPreview.addEventListener('change', (e) => {
 el.svgDecalInput.addEventListener('change', async (e) => {
   const file = e.target.files[0]
   if (!file) return
-  try {
-    const text = await file.text()
-    const { texture, aspect } = await getSvgTexture(text)
-    state.pendingDecal = { svgText: text, texture, aspect, name: file.name }
-    setPickMode('decal')
-    el.decalSizeField.classList.remove('hidden')
-    el.decalReliefField.classList.remove('hidden')
-    el.btnRemoveDecal.classList.remove('hidden')
-  } catch (err) {
-    console.error(err)
-    setStatus(`Erreur lors de la lecture de ${file.name} : ${err.message}`)
-  }
+  await withLoader(`Lecture du décalque « ${file.name} »…`, async () => {
+    try {
+      const text = await file.text()
+      const { texture, aspect } = await getSvgTexture(text)
+      state.pendingDecal = { svgText: text, texture, aspect, name: file.name }
+      setPickMode('decal')
+      el.decalSizeField.classList.remove('hidden')
+      el.decalReliefField.classList.remove('hidden')
+      el.btnRemoveDecal.classList.remove('hidden')
+    } catch (err) {
+      console.error(err)
+      setStatus(`Erreur lors de la lecture de ${file.name} : ${err.message}`)
+    }
+  })
   el.svgDecalInput.value = ''
 })
 
@@ -1889,16 +1946,18 @@ function buildProjectData() {
   }
 }
 
-function saveProject() {
-  try {
-    const data = buildProjectData()
-    const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')
-    downloadJson(data, `simu-rendu-${stamp}.simu.json`)
-    setStatus(`Projet sauvegardé (${data.models.length} modèle(s)).`)
-  } catch (err) {
-    console.error(err)
-    setStatus(`Impossible de sauvegarder le projet : ${err.message}`)
-  }
+async function saveProject() {
+  await withLoader('Sauvegarde du projet…', () => {
+    try {
+      const data = buildProjectData()
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')
+      downloadJson(data, `simu-rendu-${stamp}.simu.json`)
+      setStatus(`Projet sauvegardé (${data.models.length} modèle(s)).`)
+    } catch (err) {
+      console.error(err)
+      setStatus(`Impossible de sauvegarder le projet : ${err.message}`)
+    }
+  })
 }
 
 el.btnSaveProject.addEventListener('click', saveProject)
@@ -1966,7 +2025,13 @@ async function loadProjectContent(data) {
 
   state.globalScale = data.globalScale ?? null
 
-  for (const entry of data.models) {
+  const totalModels = data.models.length
+  for (let i = 0; i < totalModels; i++) {
+    const entry = data.models[i]
+    if (i > 0 && (totalModels <= 20 || i % 5 === 0)) {
+      updateLoader(`Chargement du projet… (${i + 1}/${totalModels})`, (i / totalModels) * 100)
+      await nextPaint()
+    }
     let geometry
     let source
     if (entry.type === 'stl') {
@@ -2017,6 +2082,9 @@ async function loadProjectContent(data) {
     }
   }
 
+  updateLoader('Finalisation du projet…', 100)
+  await nextPaint()
+
   if (data.sharedLogo) {
     state.sharedLogo = {
       ...data.sharedLogo,
@@ -2057,13 +2125,15 @@ async function loadProjectContent(data) {
 }
 
 async function loadProjectFile(file) {
-  try {
-    const text = await file.text()
-    await loadProjectData(JSON.parse(text))
-  } catch (err) {
-    console.error(err)
-    setStatus(`Impossible d'ouvrir le projet : ${err.message}`)
-  }
+  await withLoader(`Ouverture du projet « ${file.name} »…`, async () => {
+    try {
+      const text = await file.text()
+      await loadProjectData(JSON.parse(text))
+    } catch (err) {
+      console.error(err)
+      setStatus(`Impossible d'ouvrir le projet : ${err.message}`)
+    }
+  })
 }
 
 el.projectLoadInput.addEventListener('change', (e) => {
@@ -2126,32 +2196,34 @@ function exportRender() {
 // ---------------------------------------------------------------------------
 // Vue 3D interactive pour le client
 // ---------------------------------------------------------------------------
-$('btn-export-viewer').addEventListener('click', () => {
+$('btn-export-viewer').addEventListener('click', async () => {
   const objects = collectExportObjects()
   if (!objects.length) {
     setStatus('Aucune pièce visible à exporter.')
     return
   }
-  try {
-    const visible = models.filter((m) => m.mesh.visible)
-    const html = buildViewerHtml({
-      parts: objects.map((o, i) => ({
-        geometry: o.geometry,
-        roughness: visible[i].material.roughness,
-        metalness: visible[i].material.metalness,
-      })),
-      background: state.bgColor,
-      showDims: Boolean(state.globalScale), // sans STL, pas de taille réelle
-    })
-    const blob = new Blob([html], { type: 'text/html' })
-    downloadBlob(blob, `apercu-3d-${stampFile()}.html`)
-    setStatus(`Vue 3D exportée (${(blob.size / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo).`)
-  } catch (err) {
-    console.error(err)
-    setStatus(`Impossible d'exporter la vue 3D : ${err.message}`)
-  } finally {
-    objects.forEach((o) => o.geometry.dispose())
-  }
+  await withLoader('Génération de la vue 3D client…', () => {
+    try {
+      const visible = models.filter((m) => m.mesh.visible)
+      const html = buildViewerHtml({
+        parts: objects.map((o, i) => ({
+          geometry: o.geometry,
+          roughness: visible[i].material.roughness,
+          metalness: visible[i].material.metalness,
+        })),
+        background: state.bgColor,
+        showDims: Boolean(state.globalScale), // sans STL, pas de taille réelle
+      })
+      const blob = new Blob([html], { type: 'text/html' })
+      downloadBlob(blob, `apercu-3d-${stampFile()}.html`)
+      setStatus(`Vue 3D exportée (${(blob.size / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo).`)
+    } catch (err) {
+      console.error(err)
+      setStatus(`Impossible d'exporter la vue 3D : ${err.message}`)
+    } finally {
+      objects.forEach((o) => o.geometry.dispose())
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -2193,40 +2265,44 @@ function mergePositionGeometries(geometries) {
   return geometry
 }
 
-function export3mf() {
+async function export3mf() {
   const objects = collectExportObjects()
   if (!objects.length) {
     setStatus('Aucune pièce visible à exporter.')
     return
   }
-  try {
-    const blob = build3mf(objects)
-    downloadBlob(blob, `simu-rendu-${stampFile()}.3mf`)
-    objects.forEach((o) => o.geometry.dispose())
-    setStatus(`3MF exporté : ${objects.length} pièce(s) avec logos incorporés.`)
-  } catch (err) {
-    console.error(err)
-    setStatus(`Impossible d'exporter le 3MF : ${err.message}`)
-  }
+  await withLoader('Génération du fichier 3MF…', () => {
+    try {
+      const blob = build3mf(objects)
+      downloadBlob(blob, `simu-rendu-${stampFile()}.3mf`)
+      objects.forEach((o) => o.geometry.dispose())
+      setStatus(`3MF exporté : ${objects.length} pièce(s) avec logos incorporés.`)
+    } catch (err) {
+      console.error(err)
+      setStatus(`Impossible d'exporter le 3MF : ${err.message}`)
+    }
+  })
 }
 
-function exportStl() {
+async function exportStl() {
   const objects = collectExportObjects()
   if (!objects.length) {
     setStatus('Aucune pièce visible à exporter.')
     return
   }
-  try {
-    const merged = mergePositionGeometries(objects.map((o) => o.geometry))
-    const blob = buildBinaryStl([merged], 'Simu Rendu')
-    merged.dispose()
-    objects.forEach((o) => o.geometry.dispose())
-    downloadBlob(blob, `simu-rendu-${stampFile()}.stl`)
-    setStatus(`STL fusionné exporté : ${objects.length} pièce(s) avec logos incorporés.`)
-  } catch (err) {
-    console.error(err)
-    setStatus(`Impossible d'exporter le STL : ${err.message}`)
-  }
+  await withLoader('Génération du fichier STL…', () => {
+    try {
+      const merged = mergePositionGeometries(objects.map((o) => o.geometry))
+      const blob = buildBinaryStl([merged], 'Simu Rendu')
+      merged.dispose()
+      objects.forEach((o) => o.geometry.dispose())
+      downloadBlob(blob, `simu-rendu-${stampFile()}.stl`)
+      setStatus(`STL fusionné exporté : ${objects.length} pièce(s) avec logos incorporés.`)
+    } catch (err) {
+      console.error(err)
+      setStatus(`Impossible d'exporter le STL : ${err.message}`)
+    }
+  })
 }
 
 async function exportStlZip() {
@@ -2235,19 +2311,21 @@ async function exportStlZip() {
     setStatus('Aucune pièce visible à exporter.')
     return
   }
-  try {
-    const entries = objects.map((o) => ({
-      name: `${o.name}.stl`,
-      blob: buildBinaryStl([o.geometry], o.name),
-    }))
-    objects.forEach((o) => o.geometry.dispose())
-    const blob = await buildStlZip(entries)
-    downloadBlob(blob, `simu-rendu-${stampFile()}-stl.zip`)
-    setStatus(`Archive STL exportée : ${entries.length} fichier(s) avec logos incorporés.`)
-  } catch (err) {
-    console.error(err)
-    setStatus(`Impossible d'exporter les STL : ${err.message}`)
-  }
+  await withLoader('Génération de l’archive STL…', async () => {
+    try {
+      const entries = objects.map((o) => ({
+        name: `${o.name}.stl`,
+        blob: buildBinaryStl([o.geometry], o.name),
+      }))
+      objects.forEach((o) => o.geometry.dispose())
+      const blob = await buildStlZip(entries)
+      downloadBlob(blob, `simu-rendu-${stampFile()}-stl.zip`)
+      setStatus(`Archive STL exportée : ${entries.length} fichier(s) avec logos incorporés.`)
+    } catch (err) {
+      console.error(err)
+      setStatus(`Impossible d'exporter les STL : ${err.message}`)
+    }
+  })
 }
 
 el.btnExport3mf.addEventListener('click', export3mf)

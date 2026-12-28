@@ -16,6 +16,7 @@ L'application est une **application de bureau Windows autonome** (Electron) : au
 2. **Importer** : *Importer des STL* ou glisser-déposez des fichiers `.stl`, `.svg` ou `.simu.json`.
    - Les proportions réelles entre les STL sont conservées ; le premier modèle est mis à une taille confortable (~100 unités).
    - Un `.svg` déposé directement est importé en **logo 3D extrudé**.
+   - Un **indicateur de chargement** (avec barre de progression pour les STL) s'affiche pendant les imports, l'ouverture d'un projet et la génération des exports.
 3. **Transformation & guizmo** :
    - Sélectionnez un modèle (liste ou clic dans la vue), puis *Déplacer* (`G`) ou *Pivoter* (`R`).
    - **Cadenas du guizmo** (petit cadenas flottant à côté du guizmo, ou bouton dans le panneau, touche `L`) :
