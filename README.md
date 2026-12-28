@@ -82,7 +82,7 @@ Le dossier `exemples/` contient `socle.stl`, `poteau.stl` et `logo.svg` pour ess
 - `logo.svg` : logo source (cube isométrique + monogramme SR + point de pivot), utilisé comme favicon, dans l'en-tête de l'interface et pour générer les icônes de l'application.
 - `build/icon.png` (512 px), `build/icon-16…512.png` et `build/icon.ico` : icônes Windows générées depuis `logo.svg` (`node build/make-ico.mjs` pour régénérer l'`.ico`).
 - `vite.config.js` : `base: './'` pour que `dist/` se charge correctement en `file://` dans Electron.
-- `release/` : installateurs générés par `npm run dist:win` (non versionné).
+- `release/Simu Rendu Setup 1.0.0.exe` : installateur Windows versionné via **Git LFS** (117 Mo, au-delà de la limite Git de 100 Mo de GitHub). Pensez à `git lfs install` avant de cloner le dépôt pour récupérer le vrai fichier et non son pointeur ; le portable et `win-unpacked/` sont régénérés par `npm run dist:win`.
 
 ## Signature numérique des `.exe` (pour supprimer l'avertissement SmartScreen)
 
