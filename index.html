@@ -1,0 +1,270 @@
+﻿<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+    <title>Simu Rendu — Assemblage STL</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <div class="brand">
+          <div class="brand-mark"><img src="./logo.svg" alt="Logo Simu Rendu" /></div>
+          <div>
+            <h1>Simu Rendu</h1>
+            <p class="subtitle">Assemblage &amp; rendu STL</p>
+          </div>
+        </div>
+
+        <section class="panel">
+          <h2>Projet</h2>
+          <button class="btn primary wide" id="btn-save-project">Sauvegarder le projet</button>
+          <label class="btn file-btn">
+            <input id="project-load-input" type="file" accept=".json,.simurendu" hidden />
+            Ouvrir un projet
+          </label>
+        </section>
+
+        <section class="panel">
+          <h2>1. Modèles</h2>
+          <label class="btn primary file-btn">
+            <input id="file-input" type="file" accept=".stl,.STL" multiple hidden />
+            Importer des STL
+          </label>
+          <div id="model-list" class="model-list">
+            <p class="empty-hint" id="empty-hint">Aucun modèle importé.</p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>2. Transformation</h2>
+          <p class="hint">Sélectionnez un modèle dans la liste ou dans la vue, puis déplacez-le.</p>
+          <div class="btn-row">
+            <button class="btn" id="mode-translate" data-mode="translate">Déplacer</button>
+            <button class="btn" id="mode-rotate" data-mode="rotate">Pivoter</button>
+          </div>
+          <div class="btn-row hidden" id="rotation-fields">
+            <label class="field">X (°)<input type="number" id="rot-x" step="1" style="width:100%" /></label>
+            <label class="field">Y vertical (°)<input type="number" id="rot-y" step="1" style="width:100%" /></label>
+            <label class="field">Z (°)<input type="number" id="rot-z" step="1" style="width:100%" /></label>
+          </div>
+          <div class="btn-row hidden" id="size-fields">
+            <label class="field">Largeur (mm)<input type="number" id="size-x" min="0.1" step="1" style="width:100%" /></label>
+            <label class="field">Hauteur (mm)<input type="number" id="size-y" min="0.1" step="1" style="width:100%" /></label>
+            <label class="field">Profondeur (mm)<input type="number" id="size-z" min="0.1" step="1" style="width:100%" /></label>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost" id="btn-undo" title="Ctrl+Z">↶ Annuler</button>
+            <button class="btn ghost" id="btn-redo" title="Ctrl+Y">↷ Rétablir</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost" id="btn-focus">Centrer la vue</button>
+            <button class="btn ghost danger-text" id="btn-delete">Supprimer</button>
+          </div>
+          <button class="btn wide" id="btn-gizmo-lock">🔒 Guizmo verrouillé sur le modèle</button>
+          <p class="hint">Verrouillé : le modèle se déplace autour du pivot. Déverrouillé : le guizmo se déplace seul pour placer le pivot sans bouger le modèle.</p>
+          <div class="btn-row">
+            <button class="btn ghost" id="btn-pivot-center">Pivot centre</button>
+            <button class="btn ghost" id="btn-pivot-ground">Pivot au sol</button>
+          </div>
+          <button class="btn ghost wide" id="btn-pivot-face">Placer le pivot sur une face</button>
+        </section>
+
+        <section class="panel">
+          <h2>3. Coller deux faces</h2>
+          <p class="hint">Cliquez une face sur le premier modèle, puis une face sur le second. Les faces seront alignées face à face.</p>
+          <div class="glue-status">
+            <div class="glue-row">
+              <span class="dot dot-a"></span>
+              <span id="glue-a-label">Face A : non sélectionnée</span>
+            </div>
+            <div class="glue-row">
+              <span class="dot dot-b"></span>
+              <span id="glue-b-label">Face B : non sélectionnée</span>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="btn-pick-a">Choisir face A</button>
+            <button class="btn" id="btn-pick-b">Choisir face B</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" id="btn-assemble" disabled>Assembler</button>
+            <button class="btn ghost" id="btn-clear-glue">Effacer</button>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="glue-flip" />
+            <span>Inverser le sens (retourner la face B)</span>
+          </label>
+        </section>
+
+        <section class="panel">
+          <h2>4. Apparence</h2>
+          <div class="field">
+            <label for="color-picker">Couleur du modèle sélectionné</label>
+            <div class="color-row">
+              <input type="color" id="color-picker" value="#d9d9d9" />
+              <span id="color-value">#d9d9d9</span>
+            </div>
+          </div>
+          <div class="field">
+            <label>Mes filaments</label>
+            <div id="filament-list"></div>
+            <button class="btn ghost wide" id="btn-filament-add">Ajouter un filament…</button>
+          </div>
+          <div class="field">
+            <label for="roughness">Rugosité <span id="roughness-val" class="val">0.35</span></label>
+            <input type="range" id="roughness" min="0" max="1" step="0.01" value="0.35" />
+          </div>
+          <div class="field">
+            <label for="metalness">Métal <span id="metalness-val" class="val">0.10</span></label>
+            <input type="range" id="metalness" min="0" max="1" step="0.01" value="0.10" />
+          </div>
+          <div class="field">
+            <label for="bg-color">Fond</label>
+            <div class="color-row">
+              <input type="color" id="bg-color" value="#eef1f5" />
+              <span id="bg-value">#eef1f5</span>
+            </div>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="show-grid" checked />
+            <span>Afficher la grille</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="show-shadows" checked />
+            <span>Ombres</span>
+          </label>
+        </section>
+
+        <section class="panel">
+          <h2>5. Logo SVG</h2>
+
+          <p class="hint"><strong>Logo 3D autonome</strong> : volume posable et collable comme un STL.</p>
+          <label class="btn file-btn">
+            <input id="svg-3d-input" type="file" accept=".svg" hidden />
+            Importer en logo 3D
+          </label>
+          <div class="field hidden" id="svg-scale-field">
+            <label for="svg-scale">Taille du logo <span id="svg-scale-val" class="val">100 %</span></label>
+            <input type="range" id="svg-scale" min="10" max="500" step="5" value="100" />
+          </div>
+          <div class="field hidden" id="svg-thickness-field">
+            <label for="svg-thickness">Épaisseur du logo <span id="svg-thickness-val" class="val">8 %</span></label>
+            <input type="range" id="svg-thickness" min="1" max="40" step="1" value="8" />
+          </div>
+
+          <hr class="sep" />
+
+          <p class="hint"><strong>Logo réparti sur plusieurs pièces</strong> : un seul logo est découpé automatiquement sur chaque pièce visible (un quart par carré, par exemple) et intégré en relief 3D dans les exports.</p>
+          <label class="btn primary file-btn">
+            <input id="svg-shared-input" type="file" accept=".svg" hidden />
+            Charger un logo multi-pièces
+          </label>
+          <div id="shared-logo-controls" class="hidden">
+            <button class="btn wide" id="btn-logo-place">Placer le repère du logo sur une face</button>
+            <button class="btn wide" id="btn-logo-gizmo">Déplacer / pivoter le logo (guizmo)</button>
+            <div class="field">
+              <label for="logo-width">Taille du logo <span id="logo-width-val" class="val">100</span></label>
+              <input type="range" id="logo-width" min="10" max="600" step="2" value="200" />
+            </div>
+            <div class="btn-row">
+              <div class="field">
+                <label for="logo-offset-u">Décalage X <span id="logo-offset-u-val" class="val">0</span></label>
+                <input type="range" id="logo-offset-u" min="-300" max="300" step="2" value="0" />
+              </div>
+              <div class="field">
+                <label for="logo-offset-v">Décalage Y <span id="logo-offset-v-val" class="val">0</span></label>
+                <input type="range" id="logo-offset-v" min="-300" max="300" step="2" value="0" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="logo-rotation">Rotation (°) <input type="number" id="logo-rotation-val" class="val" min="0" max="359" step="1" value="0" style="width:5em" /></label>
+              <input type="range" id="logo-rotation" min="0" max="359" step="1" value="0" />
+            </div>
+            <div class="field">
+              <label for="logo-relief">Épaisseur du relief <span id="logo-relief-val" class="val">0,4</span></label>
+              <input type="range" id="logo-relief" min="0.05" max="5" step="0.05" value="0.4" />
+            </div>
+            <div class="field">
+              <label for="logo-color">Couleur du logo</label>
+              <div class="color-row">
+                <input type="color" id="logo-color" value="#202020" />
+                <span id="logo-color-val">#202020</span>
+              </div>
+            </div>
+            <label class="check-row">
+              <input type="checkbox" id="logo-preview" checked />
+              <span>Afficher l'aperçu du logo complet</span>
+            </label>
+            <button class="btn ghost wide danger-text" id="btn-logo-remove">Retirer le logo multi-pièces</button>
+          </div>
+
+          <hr class="sep" />
+
+          <p class="hint"><strong>Décalque sur une face</strong> : logo plaqué sur un modèle, également intégré en relief dans les exports.</p>
+          <label class="btn file-btn">
+            <input id="svg-decal-input" type="file" accept=".svg" hidden />
+            Importer en décalque
+          </label>
+          <div class="field hidden" id="decal-size-field">
+            <label for="decal-size">Taille du décalque <span id="decal-size-val" class="val">30</span></label>
+            <input type="range" id="decal-size" min="5" max="400" step="1" value="30" />
+          </div>
+          <div class="field hidden" id="decal-relief-field">
+            <label for="decal-relief">Épaisseur du relief <span id="decal-relief-val" class="val">0,4</span></label>
+            <input type="range" id="decal-relief" min="0.05" max="5" step="0.05" value="0.4" />
+          </div>
+          <button class="btn ghost wide hidden" id="btn-remove-decal">Retirer le dernier décalque</button>
+          <hr class="sep" />
+
+          <p class="hint"><strong>Peinture</strong> : colorez un élément à la fois (logo 3D ou multi-pièces).</p>
+          <div class="color-row">
+            <input type="color" id="paint-color" value="#e53935" />
+            <button class="btn" id="btn-paint">🖌 Peindre</button>
+          </div>
+          <button class="btn wide" id="btn-brush">✏️ Pinceau libre</button>
+          <div class="field">
+            <label for="brush-size">Taille du pinceau <span id="brush-size-val" class="val">3</span></label>
+            <input type="range" id="brush-size" min="0.5" max="20" step="0.5" value="3" />
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="brush-erase" />
+            <span>Gomme</span>
+          </label>
+          <button class="btn ghost wide" id="btn-paint-reset">Effacer toute la peinture</button>
+        </section>
+
+        <section class="panel">
+          <h2>6. Exporter pour impression</h2>
+          <p class="hint">Les pièces visibles sont exportées en millimètres avec les logos déjà incorporés en géométrie 3D.</p>
+          <button class="btn primary wide" id="btn-export-3mf">Exporter 3MF (pièces + logos)</button>
+          <div class="btn-row">
+            <button class="btn" id="btn-export-stl">STL fusionné</button>
+            <button class="btn" id="btn-export-stl-zip">STL par pièce (.zip)</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>7. Rendu client</h2>
+          <p class="hint">Génère une image PNG du rendu actuel, sans les aides de manipulation.</p>
+          <button class="btn primary wide" id="btn-render">Exporter le rendu PNG</button>
+          <button class="btn wide" id="btn-export-viewer">Exporter la vue 3D client (.html)</button>
+        </section>
+
+        <p class="footer-note">Astuce : molette = zoom, clic droit = déplacer la vue, clic gauche = sélectionner.</p>
+      </aside>
+
+      <main id="viewport-wrap">
+        <div id="viewport"></div>
+        <button id="gizmo-lock-fab" class="hidden" title="Verrouiller / déverrouiller le guizmo sur le modèle">🔒</button>
+        <div id="statusbar">
+          <span id="status-text">Prêt. Importez un fichier STL pour commencer.</span>
+          <span id="status-selection"></span>
+        </div>
+        <div id="render-badge" class="hidden">Mode rendu</div>
+      </main>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

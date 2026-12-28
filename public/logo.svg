@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Logo Simu Rendu SR">
+  <defs>
+    
+    <linearGradient id="sr-top" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7BA4FF" />
+      <stop offset="100%" stop-color="#5B8CFF" />
+    </linearGradient>
+    
+    <linearGradient id="sr-left" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3A67D6" />
+      <stop offset="100%" stop-color="#202020" />
+    </linearGradient>
+    
+    <linearGradient id="sr-right" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2A2D36" />
+      <stop offset="100%" stop-color="#202020" />
+    </linearGradient>
+  </defs>
+
+  
+  <g stroke-linejoin="round" stroke-linecap="round">
+    
+    <polygon points="128,128 32,74 32,182 128,236" fill="url(#sr-left)" />
+    
+    <polygon points="128,128 224,74 224,182 128,236" fill="url(#sr-right)" />
+    
+    <polygon points="128,20 224,74 128,128 32,74" fill="url(#sr-top)" />
+
+    
+    <polyline points="32,74 128,128 224,74" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="3" />
+    <line x1="128" y1="128" x2="128" y2="236" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="3" />
+  </g>
+
+  
+  <g fill="#FFFFFF" stroke="#202020" stroke-width="3" stroke-linejoin="round">
+    
+    <path d="M108 82
+             C108 69, 70 69, 70 90
+             C70 105, 106 103, 106 122
+             C106 138, 74 140, 66 133
+             L75 122
+             C81 126, 92 125, 92 119
+             C92 111, 56 113, 56 89
+             C56 62, 114 58, 120 76 Z" />
+
+    
+    <path d="M132 74
+             H168
+             C186 74, 196 84, 196 100
+             C196 113, 188 122, 176 125
+             L198 158
+             H179
+             L160 128
+             H148
+             V158
+             H132 Z
+             M148 89
+             V114
+             H166
+             C174 114, 179 109, 179 101
+             C179 94, 174 89, 166 89 Z" />
+  </g>
+
+  
+  <circle cx="204" cy="204" r="10" fill="#5B8CFF" stroke="#FFFFFF" stroke-width="4" />
+</svg>

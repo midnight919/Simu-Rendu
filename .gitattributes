@@ -1,0 +1,2 @@
+# Les exécutables dépassent la limite de 100 Mo de Git sur GitHub : stockés via Git LFS
+*.exe filter=lfs diff=lfs merge=lfs -text

@@ -1,0 +1,35 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# L'installateur Windows est versionné via Git LFS (voir .gitattributes)
+release/*
+!release/Simu Rendu Setup 1.0.0.exe
+# Le portable est régénéré par npm run dist:win
+Simu Rendu.exe
+
+# Données de travail locales
+Backup/
+Export/
+*.simu.json
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
