@@ -14,6 +14,7 @@ import {
 } from './logo3d.js'
 import { arrayBufferToBase64, base64ToArrayBuffer, downloadJson, downloadBlob } from './project.js'
 import { buildViewerHtml } from './viewer3d.js'
+import { applyMagnetCuts } from './magnets.js'
 
 // ---------------------------------------------------------------------------
 // État de l'application
@@ -26,8 +27,12 @@ const state = {
   logoActive: false, // guizmo sur le logo multi-pièces
   faceA: null, // { model, faceIndex }
   faceB: null,
-  pickMode: null, // 'A' | 'B' | 'pivot' | 'decal' | 'logo' | null
+  pickMode: null, // 'A' | 'B' | 'pivot' | 'decal' | 'logo' | 'magnetA' | 'magnetB' | null
   pendingDecal: null, // { svgText, texture, aspect, name }
+  pendingMagnetA: null, // { model, point, normal }
+  magnets: [], // logements d'aimants entre deux pièces
+  selectedMagnetId: null,
+  magnetDefaults: { diameter: 6, clearance: 0.2, depthA: 3, depthB: 3 },
   lastDecalModel: null,
   transformMode: 'translate',
   gizmoLocked: true,
@@ -108,6 +113,15 @@ const el = {
   showGrid: $('show-grid'),
   showShadows: $('show-shadows'),
   glueFlip: $('glue-flip'),
+  btnMagnetPlace: $('btn-magnet-place'),
+  magnetDiameter: $('magnet-diameter'),
+  magnetClearance: $('magnet-clearance'),
+  magnetDepthA: $('magnet-depth-a'),
+  magnetDepthB: $('magnet-depth-b'),
+  magnetHoleHint: $('magnet-hole-hint'),
+  btnMagnetRemove: $('btn-magnet-remove'),
+  magnetList: $('magnet-list'),
+  magnetEmpty: $('magnet-empty'),
   renderBadge: $('render-badge'),
   loadingOverlay: $('loading-overlay'),
   loadingText: $('loading-text'),
@@ -465,6 +479,8 @@ function updateGizmoFab() {
 // Marqueurs des faces sélectionnées
 const markerGroup = new THREE.Group()
 scene.add(markerGroup)
+const magnetGroup = new THREE.Group()
+scene.add(magnetGroup)
 
 const markerColorA = 0xff9f43
 const markerColorB = 0x22c58b
@@ -693,6 +709,9 @@ function deleteModel(model) {
   if (state.faceA?.model === model) state.faceA = null
   if (state.faceB?.model === model) state.faceB = null
   if (state.lastDecalModel === model) state.lastDecalModel = null
+  state.magnets = state.magnets.filter((g) => g.modelA !== model.id && g.modelB !== model.id)
+  syncMagnetUI()
+  recordHistory()
   state.selected = keep || models[models.length - 1] || null
   attachGizmo()
   rebuildFaceMarkers()
@@ -805,6 +824,8 @@ function setPickMode(mode) {
   el.btnPickB.classList.toggle('pick-active', mode === 'B')
   el.btnPivotFace.classList.toggle('pick-active', mode === 'pivot')
   el.btnLogoPlace.classList.toggle('pick-active', mode === 'logo')
+  el.btnMagnetPlace.classList.toggle('pick-active', mode === 'magnetA' || mode === 'magnetB')
+  if (mode !== 'magnetA' && mode !== 'magnetB') state.pendingMagnetA = null
   $('btn-paint').classList.toggle('pick-active', mode === 'paint')
   $('btn-brush').classList.toggle('pick-active', mode === 'brush')
   el.svgDecalInput.closest('label').classList.toggle('pick-active', mode === 'decal')
@@ -818,6 +839,8 @@ function setPickMode(mode) {
     pivot: 'Cliquez sur une face pour y placer le pivot du guizmo.',
     logo: 'Cliquez sur une face pour placer le repère du logo multi-pièces.',
     decal: `Cliquez sur la face où appliquer le logo « ${state.pendingDecal?.name || 'SVG'} ».`,
+    magnetA: 'Aimant : cliquez sur une face de la première pièce (A).',
+    magnetB: 'Aimant : cliquez maintenant sur une face de la seconde pièce (B).',
   }
   if (mode) setStatus(messages[mode])
 }
@@ -1018,6 +1041,172 @@ function rotationBetween(from, to) {
 el.btnAssemble.addEventListener('click', assembleFaces)
 
 // ---------------------------------------------------------------------------
+// Aimants (tenons) : logements cylindriques découpés à l'interface
+// ---------------------------------------------------------------------------
+const magnetPreviewMat = new THREE.MeshBasicMaterial({
+  color: 0xf59e0b,
+  transparent: true,
+  opacity: 0.38,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+})
+const magnetPreviewLineMat = new THREE.LineBasicMaterial({ color: 0xffc06b, depthTest: false })
+const MAGNET_UP = new THREE.Vector3(0, 1, 0)
+
+function fmtDim(value) {
+  return Number(value).toLocaleString('fr-FR', { maximumFractionDigits: 2 })
+}
+
+function readMagnetFields() {
+  const num = (input, fallback, min, max) => {
+    const v = Number(input.value)
+    return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback
+  }
+  return {
+    diameter: num(el.magnetDiameter, 6, 1, 60),
+    clearance: num(el.magnetClearance, 0.2, 0, 2),
+    depthA: num(el.magnetDepthA, 3, 0.2, 50),
+    depthB: num(el.magnetDepthB, 3, 0.2, 50),
+  }
+}
+
+function updateMagnetHoleHint(dims) {
+  el.magnetHoleHint.textContent =
+    `Trou : Ø ${fmtDim(dims.diameter + dims.clearance)} mm · ` +
+    `${fmtDim(dims.depthA)} mm dans A / ${fmtDim(dims.depthB)} mm dans B`
+}
+
+function syncMagnetFields() {
+  const m = state.magnets.find((x) => x.id === state.selectedMagnetId) || state.magnetDefaults
+  el.magnetDiameter.value = String(m.diameter)
+  el.magnetClearance.value = String(m.clearance)
+  el.magnetDepthA.value = String(m.depthA)
+  el.magnetDepthB.value = String(m.depthB)
+  updateMagnetHoleHint(m)
+  el.btnMagnetRemove.classList.toggle('hidden', !state.selectedMagnetId)
+}
+
+function selectedMagnet() {
+  return state.magnets.find((x) => x.id === state.selectedMagnetId) || null
+}
+
+function rebuildMagnetPreviews() {
+  for (const mesh of magnetGroup.children) {
+    mesh.traverse((o) => {
+      if (o.geometry) o.geometry.dispose()
+    })
+  }
+  magnetGroup.clear()
+  const s = state.globalScale ?? 1
+  for (const mag of state.magnets) {
+    const axis = new THREE.Vector3().fromArray(mag.axis).normalize()
+    const center = new THREE.Vector3().fromArray(mag.center)
+    const radius = (mag.diameter + mag.clearance) / 2 * s
+    for (const side of [{ depth: mag.depthA, sign: -1 }, { depth: mag.depthB, sign: +1 }]) {
+      const depth = side.depth * s
+      if (!(depth > 0) || !(radius > 0)) continue
+      const g = new THREE.CylinderGeometry(radius, radius, depth, 32)
+      const dir = axis.clone().multiplyScalar(side.sign)
+      const mesh = new THREE.Mesh(g, magnetPreviewMat)
+      mesh.position.copy(center).addScaledVector(dir, depth / 2)
+      mesh.quaternion.setFromUnitVectors(MAGNET_UP, dir)
+      mesh.renderOrder = 2
+      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), magnetPreviewLineMat))
+      magnetGroup.add(mesh)
+    }
+  }
+}
+
+function renderMagnetList() {
+  el.magnetEmpty.classList.toggle('hidden', state.magnets.length > 0)
+  el.magnetList.querySelectorAll('.magnet-item').forEach((n) => n.remove())
+  state.magnets.forEach((mag, i) => {
+    const a = models.find((m) => m.id === mag.modelA)
+    const b = models.find((m) => m.id === mag.modelB)
+    const item = document.createElement('div')
+    item.className = 'model-item magnet-item' + (state.selectedMagnetId === mag.id ? ' selected' : '')
+    item.innerHTML = `
+      <span class="model-swatch"></span>
+      <span class="model-name" title="Aimant ${i + 1}">Aimant ${i + 1} : ${escapeHtml(a?.name || '?')} ↔ ${escapeHtml(b?.name || '?')}</span>
+      <span class="model-meta">Ø${fmtDim(mag.diameter + mag.clearance)} × ${fmtDim(mag.depthA)}/${fmtDim(mag.depthB)}</span>
+      <button class="icon-btn" title="Supprimer" data-action="delete">✕</button>
+    `
+    item.addEventListener('click', (e) => {
+      if (e.target.dataset.action === 'delete') {
+        removeMagnet(mag.id)
+        return
+      }
+      state.selectedMagnetId = mag.id
+      syncMagnetFields()
+      renderMagnetList()
+    })
+    el.magnetList.appendChild(item)
+  })
+  el.btnMagnetRemove.classList.toggle('hidden', !state.selectedMagnetId)
+}
+
+function syncMagnetUI() {
+  if (state.selectedMagnetId && !selectedMagnet()) state.selectedMagnetId = null
+  syncMagnetFields()
+  renderMagnetList()
+  rebuildMagnetPreviews()
+}
+
+function addMagnetBetween(A, B) {
+  const center = A.point.clone().add(B.point).multiplyScalar(0.5)
+  const axis = A.normal.clone().sub(B.normal)
+  if (axis.lengthSq() < 1e-6) axis.subVectors(B.point, A.point)
+  if (axis.lengthSq() < 1e-6) axis.copy(A.normal)
+  if (axis.lengthSq() < 1e-6) return
+  axis.normalize()
+
+  const dims = readMagnetFields()
+  const mag = {
+    id: `g${Date.now()}${Math.random().toString(16).slice(2, 6)}`,
+    modelA: A.model.id,
+    modelB: B.model.id,
+    center: center.toArray(),
+    axis: axis.toArray(),
+    ...dims,
+  }
+  state.magnets.push(mag)
+  state.magnetDefaults = { ...dims }
+  state.selectedMagnetId = mag.id
+  syncMagnetUI()
+  recordHistory()
+  setStatus(`Aimant #${state.magnets.length} placé entre « ${A.model.name} » et « ${B.model.name} ». Ajustez ses dimensions ci-dessus.`)
+}
+
+function removeMagnet(id) {
+  const i = state.magnets.findIndex((x) => x.id === id)
+  if (i < 0) return
+  state.magnets.splice(i, 1)
+  if (state.selectedMagnetId === id) state.selectedMagnetId = null
+  syncMagnetUI()
+  recordHistory()
+  setStatus('Emplacement d\'aimant supprimé.')
+}
+
+el.btnMagnetPlace.addEventListener('click', () => {
+  setPickMode(state.pickMode === 'magnetA' || state.pickMode === 'magnetB' ? null : 'magnetA')
+})
+el.btnMagnetRemove.addEventListener('click', () => {
+  if (state.selectedMagnetId) removeMagnet(state.selectedMagnetId)
+})
+for (const input of [el.magnetDiameter, el.magnetClearance, el.magnetDepthA, el.magnetDepthB]) {
+  input.addEventListener('input', () => {
+    const dims = readMagnetFields()
+    const mag = selectedMagnet()
+    if (mag) Object.assign(mag, dims)
+    state.magnetDefaults = { ...dims }
+    updateMagnetHoleHint(dims)
+    rebuildMagnetPreviews()
+    renderMagnetList()
+  })
+  input.addEventListener('change', () => recordHistory())
+}
+
+// ---------------------------------------------------------------------------
 // Clic dans la vue : sélection de modèle, face, pivot ou décalque
 // ---------------------------------------------------------------------------
 const raycaster = new THREE.Raycaster()
@@ -1072,6 +1261,30 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     setStatus(state.faceA && state.faceB
       ? 'Deux faces sélectionnées. Cliquez sur « Assembler ».'
       : 'Face A choisie. Sélectionnez maintenant la face B.')
+    return
+  }
+
+  if (state.pickMode === 'magnetA' || state.pickMode === 'magnetB') {
+    if (faceIndex == null) return
+    const face = getFaceWorld(model, faceIndex)
+    if (!face) return
+    const normal = face.normal.clone()
+    if (normal.dot(raycaster.ray.direction) > 0) normal.negate()
+    const pick = { model, point: hit.point.clone(), normal }
+    if (state.pickMode === 'magnetA') {
+      state.pendingMagnetA = pick
+      setPickMode('magnetB')
+      setStatus(`Face A (« ${model.name} ») choisie. Cliquez sur une face de l'autre pièce.`)
+    } else {
+      const A = state.pendingMagnetA
+      if (!A || A.model === model) {
+        setStatus('Cliquez sur une face de l\'autre pièce (Échap pour annuler).')
+        return
+      }
+      addMagnetBetween(A, pick)
+      state.pendingMagnetA = null
+      setPickMode(null)
+    }
     return
   }
 
@@ -1949,6 +2162,8 @@ function buildProjectData() {
     faceB: state.faceB
       ? { modelId: state.faceB.model.id, faceIndex: state.faceB.faceIndex }
       : null,
+    magnets: state.magnets.map((g) => ({ ...g })),
+    magnetDefaults: { ...state.magnetDefaults },
   }
 }
 
@@ -1983,10 +2198,14 @@ function clearProject() {
   state.faceB = null
   state.pickMode = null
   state.pendingDecal = null
+  state.pendingMagnetA = null
   state.lastDecalModel = null
+  state.magnets = []
+  state.selectedMagnetId = null
   state.globalScale = null
   rebuildFaceMarkers()
   updateGlueUI()
+  syncMagnetUI()
   renderModelList()
   updateGizmoFab()
 }
@@ -2110,6 +2329,13 @@ async function loadProjectContent(data) {
   if (state.faceA && !state.faceA.model) state.faceA = null
   if (state.faceB && !state.faceB.model) state.faceB = null
 
+  if (data.magnetDefaults) state.magnetDefaults = { ...state.magnetDefaults, ...data.magnetDefaults }
+  state.magnets = (Array.isArray(data.magnets) ? data.magnets : [])
+    .filter((g) => g && byId(g.modelA) && byId(g.modelB) && Array.isArray(g.center) && Array.isArray(g.axis))
+    .map((g) => ({ ...g }))
+  state.selectedMagnetId = null
+  syncMagnetUI()
+
   if (data.camera?.position && data.camera?.target) {
     camera.position.fromArray(data.camera.position)
     orbit.target.fromArray(data.camera.target)
@@ -2165,6 +2391,7 @@ function exportRender() {
   const helper = transform.getHelper()
   const wasGrid = grid.visible
   const wasHelper = helper.visible
+  const wasMagnets = magnetGroup.visible
   const wasPreview = sharedLogoPreview ? sharedLogoPreview.visible : false
   const wasBadgeHidden = el.renderBadge.classList.contains('hidden')
 
@@ -2172,6 +2399,7 @@ function exportRender() {
   grid.visible = false
   helper.visible = false
   markerGroup.visible = false
+  magnetGroup.visible = false
   if (sharedLogoPreview) sharedLogoPreview.visible = false
   el.gizmoLockFab.classList.add('hidden')
   el.renderBadge.classList.remove('hidden')
@@ -2187,6 +2415,7 @@ function exportRender() {
   helper.visible = wasHelper
   if (sharedLogoPreview) sharedLogoPreview.visible = wasPreview
   markerGroup.visible = true
+  magnetGroup.visible = wasMagnets
   renderInProgress = false
   if (wasBadgeHidden) el.renderBadge.classList.add('hidden')
   updateGizmoFab()
@@ -2203,13 +2432,14 @@ function exportRender() {
 // Vue 3D interactive pour le client
 // ---------------------------------------------------------------------------
 $('btn-export-viewer').addEventListener('click', async () => {
-  const objects = collectExportObjects()
-  if (!objects.length) {
-    setStatus('Aucune pièce visible à exporter.')
-    return
-  }
-  await withLoader('Génération de la vue 3D client…', () => {
+  await withLoader('Génération de la vue 3D client…', async () => {
+    let objects = []
     try {
+      objects = await collectExportObjects()
+      if (!objects.length) {
+        setStatus('Aucune pièce visible à exporter.')
+        return
+      }
       const visible = models.filter((m) => m.mesh.visible)
       const html = buildViewerHtml({
         parts: objects.map((o, i) => ({
@@ -2243,18 +2473,30 @@ function cleanFileName(name) {
   return name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]+/g, '_') || 'piece'
 }
 
-function collectExportObjects() {
+async function collectExportObjects() {
   const unit = state.globalScale ? 1 / state.globalScale : 1
   const used = new Map()
-  return models.filter((m) => m.mesh.visible).map((m) => {
+  const objects = []
+  for (const m of models.filter((x) => x.mesh.visible)) {
     let name = cleanFileName(m.name)
     const n = (used.get(name) || 0) + 1
     used.set(name, n)
     if (n > 1) name = `${name}_${n}`
-    const geometry = worldGeometryOf(m.mesh)
+    let geometry = worldGeometryOf(m.mesh)
     if (unit !== 1) geometry.scale(unit, unit, unit)
-    return { name, geometry, color: '#' + m.material.color.getHexString() }
-  })
+    const related = state.magnets.filter((g) => g.modelA === m.id || g.modelB === m.id)
+    if (related.length) {
+      try {
+        geometry = await applyMagnetCuts(geometry, m, related, unit)
+      } catch (err) {
+        geometry.dispose()
+        objects.forEach((o) => o.geometry.dispose())
+        throw err
+      }
+    }
+    objects.push({ name, geometry, color: '#' + m.material.color.getHexString() })
+  }
+  return objects
 }
 
 function mergePositionGeometries(geometries) {
@@ -2272,64 +2514,72 @@ function mergePositionGeometries(geometries) {
 }
 
 async function export3mf() {
-  const objects = collectExportObjects()
-  if (!objects.length) {
-    setStatus('Aucune pièce visible à exporter.')
-    return
-  }
-  await withLoader('Génération du fichier 3MF…', () => {
+  await withLoader('Génération du fichier 3MF…', async () => {
+    let objects = []
     try {
+      objects = await collectExportObjects()
+      if (!objects.length) {
+        setStatus('Aucune pièce visible à exporter.')
+        return
+      }
       const blob = build3mf(objects)
       downloadBlob(blob, `simu-rendu-${stampFile()}.3mf`)
-      objects.forEach((o) => o.geometry.dispose())
-      setStatus(`3MF exporté : ${objects.length} pièce(s) avec logos incorporés.`)
+      setStatus(`3MF exporté : ${objects.length} pièce(s) avec logos et logements d'aimants incorporés.`)
     } catch (err) {
       console.error(err)
       setStatus(`Impossible d'exporter le 3MF : ${err.message}`)
+    } finally {
+      objects.forEach((o) => o.geometry.dispose())
     }
   })
 }
 
 async function exportStl() {
-  const objects = collectExportObjects()
-  if (!objects.length) {
-    setStatus('Aucune pièce visible à exporter.')
-    return
-  }
-  await withLoader('Génération du fichier STL…', () => {
+  await withLoader('Génération du fichier STL…', async () => {
+    let objects = []
     try {
+      objects = await collectExportObjects()
+      if (!objects.length) {
+        setStatus('Aucune pièce visible à exporter.')
+        return
+      }
       const merged = mergePositionGeometries(objects.map((o) => o.geometry))
       const blob = buildBinaryStl([merged], 'Simu Rendu')
       merged.dispose()
-      objects.forEach((o) => o.geometry.dispose())
       downloadBlob(blob, `simu-rendu-${stampFile()}.stl`)
-      setStatus(`STL fusionné exporté : ${objects.length} pièce(s) avec logos incorporés.`)
+      setStatus(`STL fusionné exporté : ${objects.length} pièce(s) avec logos et logements d'aimants incorporés.`)
     } catch (err) {
       console.error(err)
       setStatus(`Impossible d'exporter le STL : ${err.message}`)
+    } finally {
+      objects.forEach((o) => o.geometry.dispose())
     }
   })
 }
 
 async function exportStlZip() {
-  const objects = collectExportObjects()
-  if (!objects.length) {
-    setStatus('Aucune pièce visible à exporter.')
-    return
-  }
   await withLoader('Génération de l’archive STL…', async () => {
+    let objects = []
     try {
+      objects = await collectExportObjects()
+      if (!objects.length) {
+        setStatus('Aucune pièce visible à exporter.')
+        return
+      }
       const entries = objects.map((o) => ({
         name: `${o.name}.stl`,
         blob: buildBinaryStl([o.geometry], o.name),
       }))
       objects.forEach((o) => o.geometry.dispose())
+      objects = []
       const blob = await buildStlZip(entries)
       downloadBlob(blob, `simu-rendu-${stampFile()}-stl.zip`)
-      setStatus(`Archive STL exportée : ${entries.length} fichier(s) avec logos incorporés.`)
+      setStatus(`Archive STL exportée : ${entries.length} fichier(s) avec logos et logements d'aimants incorporés.`)
     } catch (err) {
       console.error(err)
       setStatus(`Impossible d'exporter les STL : ${err.message}`)
+    } finally {
+      objects.forEach((o) => o.geometry.dispose())
     }
   })
 }
@@ -2491,6 +2741,8 @@ function takeSnapshot() {
   return JSON.stringify({
     globalScale: state.globalScale,
     sharedLogo: state.sharedLogo,
+    magnets: state.magnets.map((g) => ({ ...g })),
+    magnetDefaults: { ...state.magnetDefaults },
     models: models.map((m) => ({
       id: m.id,
       position: m.mesh.position.toArray(),
@@ -2537,6 +2789,9 @@ async function restoreSnapshot(snapshot) {
   models.length = 0
   state.globalScale = data.globalScale
   state.sharedLogo = null
+  state.magnets = (data.magnets || []).map((g) => ({ ...g }))
+  state.magnetDefaults = data.magnetDefaults || state.magnetDefaults
+  state.selectedMagnetId = null
 
   for (const entry of data.models) {
     const m = registry.get(entry.id)
@@ -2580,6 +2835,7 @@ async function restoreSnapshot(snapshot) {
   attachGizmo()
   rebuildFaceMarkers()
   updateGlueUI()
+  syncMagnetUI()
   renderModelList()
   syncSvgControls()
   updateLightsForScene()
@@ -2727,20 +2983,22 @@ if (import.meta.env.DEV) {
       pivotWorld: pivot.position.toArray(),
       faceA: state.faceA && { model: state.faceA.model.name, faceIndex: state.faceA.faceIndex },
       faceB: state.faceB && { model: state.faceB.model.name, faceIndex: state.faceB.faceIndex },
+      magnets: state.magnets.map((g) => ({ ...g })),
+      pickMode: state.pickMode,
     }),
     getProjectData: () => buildProjectData(),
     loadProjectData,
     getExportObjects: () => collectExportObjects(),
-    getExportStlBlob: () => {
-      const objects = collectExportObjects()
+    getExportStlBlob: async () => {
+      const objects = await collectExportObjects()
       const merged = mergePositionGeometries(objects.map((o) => o.geometry))
       const blob = buildBinaryStl([merged], 'Simu Rendu')
       merged.dispose()
       objects.forEach((o) => o.geometry.dispose())
       return blob
     },
-    getExport3mfBlob: () => {
-      const objects = collectExportObjects()
+    getExport3mfBlob: async () => {
+      const objects = await collectExportObjects()
       const blob = build3mf(objects)
       objects.forEach((o) => o.geometry.dispose())
       return blob

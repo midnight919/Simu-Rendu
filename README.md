@@ -1,6 +1,6 @@
 # Simu Rendu
 
-Petit outil local pour **assembler des modèles 3D STL** en faisant coïncider deux faces, **incorporer un logo SVG** (en 3D autonome, réparti sur plusieurs pièces ou en décalque), **peindre** les logos et les pièces, **exporter les fichiers 3D imprimables** (STL / 3MF avec logos en relief) et **produire un rendu (image PNG ou vue 3D interactive)** à joindre aux devis.
+Petit outil local pour **assembler des modèles 3D STL** en faisant coïncider deux faces, **placer des emplacements d'aimants (tenons) entre deux pièces** avec trous réels découpés, **incorporer un logo SVG** (en 3D autonome, réparti sur plusieurs pièces ou en décalque), **peindre** les logos et les pièces, **exporter les fichiers 3D imprimables** (STL / 3MF avec logos en relief et logements d'aimants) et **produire un rendu (image PNG ou vue 3D interactive)** à joindre aux devis.
 
 L'application est une **application de bureau Windows autonome** (Electron) : aucune donnée n'est envoyée sur Internet, tout reste sur votre ordinateur. Seule la vue 3D exportée pour le client a besoin d'Internet, chez lui, pour charger Three.js.
 
@@ -12,7 +12,7 @@ L'application est une **application de bureau Windows autonome** (Electron) : au
 
 ## Mode d'emploi
 
-1. **Projet** : *Sauvegarder le projet* (`Ctrl+S`) enregistre l'ensemble (modèles STL/SVG, positions, rotations, pivot du guizmo, couleurs, décalques, faces choisies, peinture, caméra) dans un fichier `.simu.json`. *Ouvrir un projet* (ou glisser le fichier dans la vue) restaure exactement la session pour la reprendre plus tard.
+1. **Projet** : *Sauvegarder le projet* (`Ctrl+S`) enregistre l'ensemble (modèles STL/SVG, positions, rotations, pivot du guizmo, couleurs, décalques, emplacements d'aimants, faces choisies, peinture, caméra) dans un fichier `.simu.json`. *Ouvrir un projet* (ou glisser le fichier dans la vue) restaure exactement la session pour la reprendre plus tard.
 2. **Importer** : *Importer des STL* ou glisser-déposez des fichiers `.stl`, `.svg` ou `.simu.json`.
    - Les proportions réelles entre les STL sont conservées ; le premier modèle est mis à une taille confortable (~100 unités).
    - Un `.svg` déposé directement est importé en **logo 3D extrudé**.
@@ -34,24 +34,29 @@ L'application est une **application de bureau Windows autonome** (Electron) : au
 4. **Coller deux faces** :
    - *Choisir face A* → cliquez une face (orange), puis cliquez une face sur le second modèle (vert, sélection automatique de la face B).
    - **Assembler** : le second modèle pivote et se translate pour que les faces coïncident avec des normales opposées. La case *Inverser le sens* permet de coller avec des normales parallèles.
-5. **Logo SVG** (trois options) :
+5. **Aimants (tenons)** :
+   - *Placer un aimant entre deux pièces* : cliquez une face sur la première pièce (A), puis une face en regard sur la seconde (B). Vous pouvez faire tourner la caméra entre les deux clics (le mode de pose reste actif) ; `Échap` annule.
+   - Réglez le **diamètre de l'aimant**, le **jeu** (ajouté au diamètre pour obtenir le diamètre du trou : Ø aimant + jeu), et la **profondeur du logement dans A et dans B** (en mm). L'axe du logement est perpendiculaire à l'interface ; les deux trous sont alignés pour que les aimants s'y logent et que les deux pièces s'assemblent d'elles-mêmes.
+   - Les emplacements apparaissent en orange translucide dans la vue (jamais dans les exports) et sont listés dans le panneau : cliquez un aimant pour ajuster ses dimensions, ou ✕ pour le supprimer. `Ctrl+Z` / `Ctrl+Y` annulent et rétablissent les aimants comme le reste.
+   - La découpe booléenne est réalisée avec **Manifold** (volumes étanches, sans arêtes ouvertes), avec réparation automatique de l'orientation des triangles des STL. Elle est appliquée aux exports **3MF, STL fusionné, STL par pièce (.zip) et vue 3D client**, en plus des logos incorporés.
+6. **Logo SVG** (trois options) :
    - **Logo 3D autonome** : *Importer en logo 3D* extrude le SVG en volume ; le logo devient un modèle comme les autres (positionnable, colorable, collable sur une face). Réglages : **Taille du logo** (10 à 500 %) et **Épaisseur** (1 à 40 %), dès que le logo est sélectionné.
    - **Logo réparti sur plusieurs pièces** : *Charger un logo multi-pièces* puis *Placer le repère du logo sur une face* (cliquez une face pour définir le plan du logo). Un seul repère commun est utilisé : le SVG est découpé automatiquement à l'emprise de **chaque pièce visible**, de sorte que chaque carré reçoive sa portion du logo (par exemple un quart du logo sur chacun des quatre carrés), en **vrai relief 3D** solidaire de la pièce. Réglages : **Taille**, **décalages X/Y**, **rotation**, **épaisseur du relief**, **couleur**, et **aperçu translucide du logo complet** (masqué automatiquement sur le PNG client). Un **guizmo** permet aussi de déplacer le logo sur son plan (`G`) et de le faire pivoter (`R`) ; le bouton *Déplacer / pivoter le logo (guizmo)* le resélectionne. La rotation peut être saisie au degré près. Un déplacement au guizmo remet les décalages X/Y à zéro. L'aperçu et les reliefs se recalculent quand les pièces bougent ou sont assemblées.
    - **Décalque sur une face** : choisissez le SVG puis cliquez la face du modèle où l'appliquer ; réglages de la **taille** et de l'**épaisseur du relief**. Le décalque suit le modèle et le relief vectoriel est également incorporé dans les exports 3D. Bouton *Retirer le dernier décalque*.
    - La taille d'un logo 3D se règle en millimètres avec les champs de dimensions.
-6. **Peinture** (dans la section *Logo SVG*) : choisissez une couleur, puis l'un des deux outils.
+7. **Peinture** (dans la section *Logo SVG*) : choisissez une couleur, puis l'un des deux outils.
    - **🖌 Peindre** : colore un élément entier d'un logo 3D ou multi-pièces (une forme du SVG). Des lettres soudées en une seule forme se peignent ensemble ; des formes superposées peuvent scintiller.
    - **✏️ Pinceau libre** : peint à main levée sur les logos **et les pièces STL**, en maintenant le clic gauche. Glisser dans le vide fait tourner la vue. Taille réglable et **gomme** ; `Ctrl+Z` annule un trait. Sur le logo multi-pièces, les traits suivent le logo.
    - *Effacer toute la peinture* remet les couleurs d'origine. Les décalques à plat ne sont pas peignables.
    - Sur les STL très détaillés, une latence peut subsister ; la peinture ajoute aussi des triangles et alourdit les exports.
-7. **Apparence** : couleur, rugosité et effet métallique par modèle ; couleur du fond, grille et ombres.
+8. **Apparence** : couleur, rugosité et effet métallique par modèle ; couleur du fond, grille et ombres.
    - **Mes filaments** : palette de vos couleurs en stock. *Ajouter un filament…* ouvre une fenêtre (nom, fabricant, référence, couleur) et ✎ modifie une fiche ; un clic sur un filament l'applique à la pièce sélectionnée, au logo actif ou à l'outil de peinture. ✕ la retire. La palette est conservée dans ce navigateur (pas dans le fichier projet).
    - Les **préférences d'interface** (fond, grille, ombres, mode déplacer/pivoter, cadenas, réglages de décalque, couleur du logo) sont mémorisées dans le navigateur.
-8. **Exporter pour impression** : les pièces visibles sont exportées **en millimètres** (échelle réelle des STL d'origine), **avec tous les logos déjà incorporés en géométrie 3D** :
+9. **Exporter pour impression** : les pièces visibles sont exportées **en millimètres** (échelle réelle des STL d'origine), **avec tous les logos incorporés en géométrie 3D et les logements d'aimants découpés** :
    - *Exporter 3MF (pièces + logos)* : un fichier 3MF multi-objets (une pièce = un objet avec son relief, ses couleurs et sa peinture), ouvrable dans un slicer (Bambu Studio, PrusaSlicer, Cura…). La prise en compte des couleurs dépend du slicer ;
    - *STL fusionné* : un seul fichier STL contenant toutes les pièces et leurs reliefs ;
    - *STL par pièce (.zip)* : un fichier STL par pièce avec son relief, regroupés dans une archive ZIP. Le format STL ne contient pas les couleurs.
-9. **Rendu client** : *Exporter le rendu PNG* télécharge une image haute résolution du rendu sans la grille, les marqueurs de faces, le guizmo ni l'aperçu du logo.
+10. **Rendu client** : *Exporter le rendu PNG* télécharge une image haute résolution du rendu sans la grille, les marqueurs de faces, le guizmo ni l'aperçu du logo.
    - *Exporter la vue 3D client (.html)* : crée un fichier que le client ouvre dans son navigateur pour faire tourner et zoomer les pièces, avec couleurs, peinture et reliefs. Les dimensions hors tout s'affichent si le projet contient au moins un STL.
      - Internet est nécessaire ; préférez une ouverture sur ordinateur (les pièces jointes `.html` s'ouvrent souvent mal sur téléphone).
      - Les décalques à plat n'apparaissent pas (leur relief, oui).
@@ -65,7 +70,8 @@ Le dossier `exemples/` contient `socle.stl`, `poteau.stl` et `logo.svg` pour ess
 
 | Fichier | Rôle |
 |---|---|
-| `main.js` | Scène, interface, guizmo, assemblage, peinture, exports |
+| `main.js` | Scène, interface, guizmo, assemblage, aimants, peinture, exports |
+| `magnets.js` | Découpe booléenne étanche des logements d'aimants (Manifold WASM) |
 | `svg.js` | Lecture des SVG, extrusion, décalques, couleurs de peinture |
 | `logo3d.js` | Découpe du logo multi-pièces, exports STL / 3MF / ZIP |
 | `brush.js` | Pinceau libre (découpage des triangles et coloration) |

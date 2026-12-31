@@ -179,6 +179,17 @@ html, body, #app { height: 100%; margin: 0; }
 }
 .icon-btn:hover { color: var(--text); background: rgba(255,255,255,0.08); }
 
+.magnet-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.magnet-list { margin-top: 10px; }
+.magnet-item .model-swatch { border-radius: 50%; background: #f59e0b; }
+.magnet-item .model-name { color: var(--text); }
+
 .glue-status {
   display: flex;
   flex-direction: column;

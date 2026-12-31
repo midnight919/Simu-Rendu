@@ -99,7 +99,28 @@
         </section>
 
         <section class="panel">
-          <h2>4. Apparence</h2>
+          <h2>4. Aimants (tenons)</h2>
+          <p class="hint">Cliquez une face sur la première pièce (A), puis une face en regard sur la seconde (B) — tournez la vue entre les deux clics si nécessaire. SR crée un logement cylindrique aligné dans chaque pièce ; les trous sont réellement découpés dans les STL / 3MF exportés. Sélectionnez un aimant dans la liste pour ajuster ses dimensions, ou cliquez ✕ pour le retirer.</p>
+          <button class="btn primary wide" id="btn-magnet-place">Placer un aimant entre deux pièces</button>
+          <div class="magnet-fields">
+            <div class="btn-row">
+              <label class="field">Ø aimant (mm)<input type="number" id="magnet-diameter" min="1" max="60" step="0.5" value="6" style="width:100%" /></label>
+              <label class="field">Jeu (mm)<input type="number" id="magnet-clearance" min="0" max="2" step="0.05" value="0.2" style="width:100%" /></label>
+            </div>
+            <div class="btn-row">
+              <label class="field">Profondeur A (mm)<input type="number" id="magnet-depth-a" min="0.2" max="50" step="0.5" value="3" style="width:100%" /></label>
+              <label class="field">Profondeur B (mm)<input type="number" id="magnet-depth-b" min="0.2" max="50" step="0.5" value="3" style="width:100%" /></label>
+            </div>
+            <p class="hint" id="magnet-hole-hint">Trou : Ø 6,2 mm · 3 mm dans A / 3 mm dans B</p>
+            <button class="btn ghost wide danger-text hidden" id="btn-magnet-remove">Supprimer l'aimant sélectionné</button>
+          </div>
+          <div id="magnet-list" class="model-list magnet-list">
+            <p class="empty-hint" id="magnet-empty">Aucun emplacement d'aimant.</p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>5. Apparence</h2>
           <div class="field">
             <label for="color-picker">Couleur du modèle sélectionné</label>
             <div class="color-row">
@@ -138,7 +159,7 @@
         </section>
 
         <section class="panel">
-          <h2>5. Logo SVG</h2>
+          <h2>6. Logo SVG</h2>
 
           <p class="hint"><strong>Logo 3D autonome</strong> : volume posable et collable comme un STL.</p>
           <label class="btn file-btn">
@@ -236,8 +257,8 @@
         </section>
 
         <section class="panel">
-          <h2>6. Exporter pour impression</h2>
-          <p class="hint">Les pièces visibles sont exportées en millimètres avec les logos déjà incorporés en géométrie 3D.</p>
+          <h2>7. Exporter pour impression</h2>
+          <p class="hint">Les pièces visibles sont exportées en millimètres avec les logos incorporés en 3D et les logements d'aimants découpés.</p>
           <button class="btn primary wide" id="btn-export-3mf">Exporter 3MF (pièces + logos)</button>
           <div class="btn-row">
             <button class="btn" id="btn-export-stl">STL fusionné</button>
@@ -246,7 +267,7 @@
         </section>
 
         <section class="panel">
-          <h2>7. Rendu client</h2>
+          <h2>8. Rendu client</h2>
           <p class="hint">Génère une image PNG du rendu actuel, sans les aides de manipulation.</p>
           <button class="btn primary wide" id="btn-render">Exporter le rendu PNG</button>
           <button class="btn wide" id="btn-export-viewer">Exporter la vue 3D client (.html)</button>
