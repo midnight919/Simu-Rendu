@@ -100,8 +100,16 @@
 
         <section class="panel">
           <h2>4. Aimants (tenons)</h2>
-          <p class="hint">Cliquez une face sur la première pièce (A), puis une face en regard sur la seconde (B) — tournez la vue entre les deux clics si nécessaire. SR crée un logement cylindrique aligné dans chaque pièce ; les trous sont réellement découpés dans les STL / 3MF exportés. Sélectionnez un aimant dans la liste pour ajuster ses dimensions, ou cliquez ✕ pour le retirer.</p>
+          <p class="hint">Pendant la pose, les corps STL deviennent transparents et le guizmo reste actif : déplacez (<kbd>G</kbd>) ou tournez (<kbd>R</kbd>) les pièces pour aligner les faces, cliquez une face sur la première pièce (A) puis une face de l'autre pièce (B), ajustez si besoin, puis validez. SR crée un logement cylindrique aligné dans chaque pièce ; les trous sont réellement découpés dans les STL / 3MF exportés. Sélectionnez un aimant dans la liste pour ajuster ses dimensions, ou cliquez ✕ pour le retirer.</p>
           <button class="btn primary wide" id="btn-magnet-place">Placer un aimant entre deux pièces</button>
+          <div class="btn-row hidden" id="magnet-pose-actions">
+            <button class="btn primary" id="btn-magnet-confirm">Valider l'aimant</button>
+            <button class="btn ghost" id="btn-magnet-cancel">Annuler la pose</button>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="magnet-transparent" checked />
+            <span>Corps STL transparents pendant la pose</span>
+          </label>
           <div class="magnet-fields">
             <div class="btn-row">
               <label class="field">Ø aimant (mm)<input type="number" id="magnet-diameter" min="1" max="60" step="0.5" value="6" style="width:100%" /></label>

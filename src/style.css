@@ -190,6 +190,17 @@ html, body, #app { height: 100%; margin: 0; }
 .magnet-item .model-swatch { border-radius: 50%; background: #f59e0b; }
 .magnet-item .model-name { color: var(--text); }
 
+.hint kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid #3b4252;
+  border-radius: 3px;
+  background: #1b1f28;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+
 .glue-status {
   display: flex;
   flex-direction: column;

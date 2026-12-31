@@ -27,9 +27,11 @@ const state = {
   logoActive: false, // guizmo sur le logo multi-pièces
   faceA: null, // { model, faceIndex }
   faceB: null,
-  pickMode: null, // 'A' | 'B' | 'pivot' | 'decal' | 'logo' | 'magnetA' | 'magnetB' | null
+  pickMode: null, // 'A' | 'B' | 'pivot' | 'decal' | 'logo' | 'magnetA' | 'magnetB' | 'magnetReview' | null
   pendingDecal: null, // { svgText, texture, aspect, name }
-  pendingMagnetA: null, // { model, point, normal }
+  pendingMagnetA: null, // { model, localPoint, localNormal }
+  pendingMagnetB: null,
+  magnetPoseLockBefore: undefined,
   magnets: [], // logements d'aimants entre deux pièces
   selectedMagnetId: null,
   magnetDefaults: { diameter: 6, clearance: 0.2, depthA: 3, depthB: 3 },
@@ -114,6 +116,10 @@ const el = {
   showShadows: $('show-shadows'),
   glueFlip: $('glue-flip'),
   btnMagnetPlace: $('btn-magnet-place'),
+  magnetPoseActions: $('magnet-pose-actions'),
+  btnMagnetConfirm: $('btn-magnet-confirm'),
+  btnMagnetCancel: $('btn-magnet-cancel'),
+  magnetTransparent: $('magnet-transparent'),
   magnetDiameter: $('magnet-diameter'),
   magnetClearance: $('magnet-clearance'),
   magnetDepthA: $('magnet-depth-a'),
@@ -131,6 +137,28 @@ const el = {
 
 function setStatus(message) {
   el.statusText.textContent = message
+}
+
+const MAGNET_BODY_OPACITY = 0.35
+
+function isMagnetMode(mode = state.pickMode) {
+  return mode === 'magnetA' || mode === 'magnetB' || mode === 'magnetReview'
+}
+
+// Rend les corps STL translucides pendant la pose d'aimants pour voir les faces
+// en regard et aligner les pièces ; jamais pendant un rendu PNG.
+function updateStlTransparency() {
+  const transparent = !renderInProgress && isMagnetMode() && el.magnetTransparent.checked
+  for (const m of models) {
+    if (m.source.type !== 'stl') continue
+    const mat = m.material
+    if (mat.transparent !== transparent) {
+      mat.transparent = transparent
+      mat.opacity = transparent ? MAGNET_BODY_OPACITY : 1
+      mat.depthWrite = !transparent
+      mat.needsUpdate = true
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -309,6 +337,7 @@ transform.addEventListener('objectChange', () => {
   updateLightsForScene()
   updateGizmoFab()
   scheduleSharedLogoRebuild()
+  if (isMagnetMode()) rebuildMagnetPreviews()
 })
 
 transform.addEventListener('mouseUp', () => {
@@ -385,18 +414,22 @@ function attachGizmo() {
   transform.setSpace('world')
   transform.showX = transform.showY = transform.showZ = true
   const m = state.selected
-  if (!m || !m.mesh.visible || state.pickMode) {
+  if (!m || !m.mesh.visible || (state.pickMode && !isMagnetMode())) {
     transform.detach()
     updateGizmoFab()
     return
   }
   syncPivotFromModel()
-  transform.setMode(state.gizmoLocked ? state.transformMode : 'translate')
+  transform.setMode(state.gizmoLocked || isMagnetMode() ? state.transformMode : 'translate')
   transform.attach(pivot)
   updateGizmoFab()
 }
 
 function setGizmoLocked(locked, silent = false) {
+  if (isMagnetMode() && !locked) {
+    if (!silent) setStatus('Pendant la pose d’un aimant, le guizmo reste verrouillé sur la pièce.')
+    locked = true
+  }
   state.gizmoLocked = locked
   el.btnGizmoLock.textContent = locked
     ? '🔒 Guizmo verrouillé sur le modèle'
@@ -544,6 +577,7 @@ function createBaseModel(name, geometry, source, options = {}) {
 
   models.push(model)
   scene.add(mesh)
+  updateStlTransparency()
   if (!options.silent) {
     selectModel(model)
     renderModelList()
@@ -710,6 +744,9 @@ function deleteModel(model) {
   if (state.faceB?.model === model) state.faceB = null
   if (state.lastDecalModel === model) state.lastDecalModel = null
   state.magnets = state.magnets.filter((g) => g.modelA !== model.id && g.modelB !== model.id)
+  if (isMagnetMode() && (state.pendingMagnetA?.model === model || state.pendingMagnetB?.model === model)) {
+    setPickMode(null)
+  }
   syncMagnetUI()
   recordHistory()
   state.selected = keep || models[models.length - 1] || null
@@ -756,9 +793,9 @@ function setTransformMode(mode) {
   document.querySelectorAll('[data-mode]').forEach((b) => {
     b.classList.toggle('active', b.dataset.mode === mode)
   })
-  if (state.gizmoLocked) transform.setMode(mode)
-  if (state.pickMode) setPickMode(null)
-  else if (state.logoActive) attachGizmo()
+  if (state.gizmoLocked || isMagnetMode()) transform.setMode(mode)
+  if (state.pickMode && !isMagnetMode()) setPickMode(null)
+  else if (isMagnetMode() || state.logoActive) attachGizmo()
 }
 
 setTransformMode('translate')
@@ -819,17 +856,42 @@ function updateLightsForScene() {
 // Modes de sélection de faces / pivot / décalque
 // ---------------------------------------------------------------------------
 function setPickMode(mode) {
+  const wasMagnet = isMagnetMode()
   state.pickMode = mode
+  if (isMagnetMode(mode)) {
+    state.logoActive = false
+    if (!wasMagnet) {
+      state.magnetPoseLockBefore = state.gizmoLocked
+      setGizmoLocked(true, true)
+      if (!state.selected && models.length) selectModel(models[0])
+    }
+  } else {
+    if (wasMagnet) {
+      state.pendingMagnetA = null
+      state.pendingMagnetB = null
+      if (state.magnetPoseLockBefore !== undefined) {
+        setGizmoLocked(state.magnetPoseLockBefore, true)
+        state.magnetPoseLockBefore = undefined
+      }
+      syncMagnetFields()
+    }
+    state.pendingMagnetA = null
+    state.pendingMagnetB = null
+  }
+  if (mode !== 'magnetReview') state.pendingMagnetB = null
+
   el.btnPickA.classList.toggle('pick-active', mode === 'A')
   el.btnPickB.classList.toggle('pick-active', mode === 'B')
   el.btnPivotFace.classList.toggle('pick-active', mode === 'pivot')
   el.btnLogoPlace.classList.toggle('pick-active', mode === 'logo')
-  el.btnMagnetPlace.classList.toggle('pick-active', mode === 'magnetA' || mode === 'magnetB')
-  if (mode !== 'magnetA' && mode !== 'magnetB') state.pendingMagnetA = null
+  el.btnMagnetPlace.classList.toggle('pick-active', isMagnetMode())
   $('btn-paint').classList.toggle('pick-active', mode === 'paint')
   $('btn-brush').classList.toggle('pick-active', mode === 'brush')
   el.svgDecalInput.closest('label').classList.toggle('pick-active', mode === 'decal')
   attachGizmo()
+  syncMagnetPoseUI()
+  updateStlTransparency()
+  if (wasMagnet || isMagnetMode()) rebuildMagnetPreviews()
 
   const messages = {
     brush: 'Maintenez le clic gauche pour peindre. Cliquez dans le vide pour tourner. Échap pour terminer.',
@@ -839,8 +901,9 @@ function setPickMode(mode) {
     pivot: 'Cliquez sur une face pour y placer le pivot du guizmo.',
     logo: 'Cliquez sur une face pour placer le repère du logo multi-pièces.',
     decal: `Cliquez sur la face où appliquer le logo « ${state.pendingDecal?.name || 'SVG'} ».`,
-    magnetA: 'Aimant : cliquez sur une face de la première pièce (A).',
-    magnetB: 'Aimant : cliquez maintenant sur une face de la seconde pièce (B).',
+    magnetA: 'Aimant : cliquez sur une face de la première pièce (A). Le guizmo reste actif (G déplacer / R tourner).',
+    magnetB: 'Face A choisie. Ajustez les pièces avec le guizmo si besoin, puis cliquez une face de l’autre pièce (B).',
+    magnetReview: 'Aimant prévisualisé : ajustez les pièces avec le guizmo (G / R) et les dimensions, puis cliquez « Valider l’aimant ».',
   }
   if (mode) setStatus(messages[mode])
 }
@@ -1090,6 +1153,46 @@ function selectedMagnet() {
   return state.magnets.find((x) => x.id === state.selectedMagnetId) || null
 }
 
+// Les faces choisies sont mémorisées dans le repère local de leur pièce :
+// l'aperçu suit ainsi les déplacements / rotations faits au guizmo avant validation.
+function makeLocalMagnetPick(model, worldPoint, worldNormal) {
+  model.mesh.updateMatrixWorld(true)
+  return {
+    model,
+    localPoint: model.mesh.worldToLocal(worldPoint.clone()),
+    localNormal: worldNormal.clone().applyQuaternion(model.mesh.quaternion.clone().invert()).normalize(),
+  }
+}
+
+function worldMagnetPick(pick) {
+  if (!pick || !models.includes(pick.model)) return null
+  pick.model.mesh.updateMatrixWorld(true)
+  return {
+    model: pick.model,
+    point: pick.model.mesh.localToWorld(pick.localPoint.clone()),
+    normal: pick.localNormal.clone().applyQuaternion(pick.model.mesh.quaternion).normalize(),
+  }
+}
+
+function magnetFrameBetween(A, B) {
+  const center = A.point.clone().add(B.point).multiplyScalar(0.5)
+  const axis = A.normal.clone().sub(B.normal)
+  if (axis.lengthSq() < 1e-6) axis.subVectors(B.point, A.point)
+  if (axis.lengthSq() < 1e-6) axis.copy(A.normal)
+  if (axis.lengthSq() < 1e-6) return null
+  return { center, axis: axis.normalize() }
+}
+
+function syncMagnetPoseUI() {
+  const active = isMagnetMode()
+  el.btnMagnetPlace.textContent = active
+    ? 'Pose d’aimant en cours (cliquer pour annuler)'
+    : 'Placer un aimant entre deux pièces'
+  el.magnetPoseActions.classList.toggle('hidden', !active)
+  el.btnMagnetConfirm.disabled = !(active && state.pendingMagnetA && state.pendingMagnetB)
+  updateMagnetHoleHint(readMagnetFields())
+}
+
 function rebuildMagnetPreviews() {
   for (const mesh of magnetGroup.children) {
     mesh.traverse((o) => {
@@ -1098,9 +1201,23 @@ function rebuildMagnetPreviews() {
   }
   magnetGroup.clear()
   const s = state.globalScale ?? 1
-  for (const mag of state.magnets) {
-    const axis = new THREE.Vector3().fromArray(mag.axis).normalize()
-    const center = new THREE.Vector3().fromArray(mag.center)
+  const previews = state.magnets.map((mag) => ({
+    center: new THREE.Vector3().fromArray(mag.center),
+    axis: new THREE.Vector3().fromArray(mag.axis).normalize(),
+    diameter: mag.diameter, clearance: mag.clearance,
+    depthA: mag.depthA, depthB: mag.depthB,
+  }))
+
+  // Aperçu en cours : suit les pièces au fil des déplacements/rotations du guizmo
+  if (isMagnetMode() && state.pendingMagnetA && state.pendingMagnetB) {
+    const A = worldMagnetPick(state.pendingMagnetA)
+    const B = worldMagnetPick(state.pendingMagnetB)
+    const frame = A && B && A.model !== B.model ? magnetFrameBetween(A, B) : null
+    if (frame) previews.push({ ...frame, ...readMagnetFields() })
+  }
+
+  for (const mag of previews) {
+    const { axis, center } = mag
     const radius = (mag.diameter + mag.clearance) / 2 * s
     for (const side of [{ depth: mag.depthA, sign: -1 }, { depth: mag.depthB, sign: +1 }]) {
       const depth = side.depth * s
@@ -1114,6 +1231,15 @@ function rebuildMagnetPreviews() {
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), magnetPreviewLineMat))
       magnetGroup.add(mesh)
     }
+  }
+
+  const pickA = isMagnetMode() && !state.pendingMagnetB && worldMagnetPick(state.pendingMagnetA)
+  if (pickA) {
+    const g = new THREE.SphereGeometry(1.3 * s, 16, 12)
+    const mesh = new THREE.Mesh(g, magnetPreviewMat)
+    mesh.position.copy(pickA.point)
+    mesh.renderOrder = 2
+    magnetGroup.add(mesh)
   }
 }
 
@@ -1153,13 +1279,9 @@ function syncMagnetUI() {
 }
 
 function addMagnetBetween(A, B) {
-  const center = A.point.clone().add(B.point).multiplyScalar(0.5)
-  const axis = A.normal.clone().sub(B.normal)
-  if (axis.lengthSq() < 1e-6) axis.subVectors(B.point, A.point)
-  if (axis.lengthSq() < 1e-6) axis.copy(A.normal)
-  if (axis.lengthSq() < 1e-6) return
-  axis.normalize()
-
+  const frame = magnetFrameBetween(A, B)
+  if (!frame) return
+  const { center, axis } = frame
   const dims = readMagnetFields()
   const mag = {
     id: `g${Date.now()}${Math.random().toString(16).slice(2, 6)}`,
@@ -1188,7 +1310,31 @@ function removeMagnet(id) {
 }
 
 el.btnMagnetPlace.addEventListener('click', () => {
-  setPickMode(state.pickMode === 'magnetA' || state.pickMode === 'magnetB' ? null : 'magnetA')
+  if (isMagnetMode()) {
+    setPickMode(null)
+    setStatus('Pose d’aimant annulée.')
+    return
+  }
+  if (models.filter((m) => m.mesh.visible).length < 2) {
+    setStatus('Importez au moins deux pièces visibles pour placer un aimant.')
+    return
+  }
+  setPickMode('magnetA')
+})
+el.btnMagnetCancel.addEventListener('click', () => {
+  setPickMode(null)
+  setStatus('Pose d’aimant annulée.')
+})
+el.btnMagnetConfirm.addEventListener('click', () => {
+  if (!isMagnetMode('magnetReview')) return
+  const A = worldMagnetPick(state.pendingMagnetA)
+  const B = worldMagnetPick(state.pendingMagnetB)
+  if (!A || !B || A.model === B.model) return
+  addMagnetBetween(A, B)
+  setPickMode(null)
+})
+el.magnetTransparent.addEventListener('change', () => {
+  updateStlTransparency()
 })
 el.btnMagnetRemove.addEventListener('click', () => {
   if (state.selectedMagnetId) removeMagnet(state.selectedMagnetId)
@@ -1196,7 +1342,7 @@ el.btnMagnetRemove.addEventListener('click', () => {
 for (const input of [el.magnetDiameter, el.magnetClearance, el.magnetDepthA, el.magnetDepthB]) {
   input.addEventListener('input', () => {
     const dims = readMagnetFields()
-    const mag = selectedMagnet()
+    const mag = !isMagnetMode() && selectedMagnet()
     if (mag) Object.assign(mag, dims)
     state.magnetDefaults = { ...dims }
     updateMagnetHoleHint(dims)
@@ -1270,20 +1416,19 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     if (!face) return
     const normal = face.normal.clone()
     if (normal.dot(raycaster.ray.direction) > 0) normal.negate()
-    const pick = { model, point: hit.point.clone(), normal }
+    const pick = makeLocalMagnetPick(model, hit.point, normal)
     if (state.pickMode === 'magnetA') {
       state.pendingMagnetA = pick
       setPickMode('magnetB')
-      setStatus(`Face A (« ${model.name} ») choisie. Cliquez sur une face de l'autre pièce.`)
+      setStatus(`Face A (« ${model.name} ») choisie. Ajustez les pièces au guizmo si besoin, puis cliquez une face de l'autre pièce.`)
     } else {
       const A = state.pendingMagnetA
       if (!A || A.model === model) {
         setStatus('Cliquez sur une face de l\'autre pièce (Échap pour annuler).')
         return
       }
-      addMagnetBetween(A, pick)
-      state.pendingMagnetA = null
-      setPickMode(null)
+      state.pendingMagnetB = pick
+      setPickMode('magnetReview')
     }
     return
   }
@@ -2396,6 +2541,7 @@ function exportRender() {
   const wasBadgeHidden = el.renderBadge.classList.contains('hidden')
 
   renderInProgress = true
+  updateStlTransparency()
   grid.visible = false
   helper.visible = false
   markerGroup.visible = false
@@ -2417,6 +2563,7 @@ function exportRender() {
   markerGroup.visible = true
   magnetGroup.visible = wasMagnets
   renderInProgress = false
+  updateStlTransparency()
   if (wasBadgeHidden) el.renderBadge.classList.add('hidden')
   updateGizmoFab()
 
@@ -2929,6 +3076,7 @@ function savePrefs() {
       gizmoLocked: state.gizmoLocked,
       decalSize: state.decalSize,
       decalRelief: state.decalRelief,
+      magnetTransparent: el.magnetTransparent.checked,
       logoColor: el.logoColor.value,
     }))
   } catch { /* stockage indisponible */ }
@@ -2949,6 +3097,7 @@ function loadPrefs() {
   if (p.glueFlip !== undefined) el.glueFlip.checked = p.glueFlip
   if (p.decalSize) el.decalSize.value = String(state.decalSize = p.decalSize)
   if (p.decalRelief) el.decalRelief.value = String(state.decalRelief = p.decalRelief)
+  if (p.magnetTransparent !== undefined) el.magnetTransparent.checked = p.magnetTransparent
   if (p.logoColor) el.logoColor.value = p.logoColor
   if (p.transformMode) setTransformMode(p.transformMode)
   if (p.gizmoLocked !== undefined) setGizmoLocked(p.gizmoLocked, true)
@@ -2985,6 +3134,21 @@ if (import.meta.env.DEV) {
       faceB: state.faceB && { model: state.faceB.model.name, faceIndex: state.faceB.faceIndex },
       magnets: state.magnets.map((g) => ({ ...g })),
       pickMode: state.pickMode,
+      pendingMagnetA: Boolean(state.pendingMagnetA),
+      pendingMagnetB: Boolean(state.pendingMagnetB),
+      gizmoAttached: Boolean(transform.object),
+      gizmoMode: transform.mode,
+      gizmoScreen: (() => {
+        const rect = renderer.domElement.getBoundingClientRect()
+        const p = pivot.position.clone().project(camera)
+        return {
+          x: rect.left + ((p.x + 1) / 2) * rect.width,
+          y: rect.top + ((-p.y + 1) / 2) * rect.height,
+        }
+      })(),
+      magnetPreviews: magnetGroup.children.length,
+      transparency: models.filter((m) => m.source.type === 'stl')
+        .map((m) => ({ transparent: m.material.transparent, opacity: m.material.opacity })),
     }),
     getProjectData: () => buildProjectData(),
     loadProjectData,
