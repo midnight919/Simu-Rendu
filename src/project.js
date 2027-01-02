@@ -15,15 +15,27 @@ export function base64ToArrayBuffer(base64) {
   return bytes.buffer
 }
 
-export function downloadBlob(blob, filename) {
+export async function downloadBlob(blob, filename) {
+  // Dans l'application de bureau : boîte de dialogue « Enregistrer sous »
+  if (window.simuDesktop?.saveBlob) {
+    const buffer = await blob.arrayBuffer()
+    const result = await window.simuDesktop.saveBlob({
+      name: filename,
+      base64: arrayBufferToBase64(buffer),
+    })
+    if (result?.error) throw new Error(result.error)
+    return result || { canceled: true }
+  }
+  // Repli dans le navigateur (mode développement web)
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.download = filename
   link.href = url
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return { canceled: false, name: filename }
 }
 
 export function downloadJson(data, filename) {
-  downloadBlob(new Blob([JSON.stringify(data)], { type: 'application/json' }), filename)
+  return downloadBlob(new Blob([JSON.stringify(data)], { type: 'application/json' }), filename)
 }

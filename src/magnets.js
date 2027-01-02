@@ -223,16 +223,28 @@ export async function applyMagnetCuts(geometry, model, magnets, mmPerSceneUnit) 
 
       for (const side of sides) {
         if (!(side.depth > 0) || !(radius > 0)) continue
-        // Le cylindre déborde de 0,6 mm de l'interface pour ouvrir proprement la face
+        // Le cylindre déborde de 0,6 mm de l'interface pour ouvrir proprement la face.
+        // `bridge` prolonge le cylindre jusqu'à la face d'origine si l'aimant a été
+        // décalé ou si les deux faces ne sont pas exactement jointives.
         const overshoot = 0.6
-        offset.copy(axis).multiplyScalar(side.sign * (side.depth - overshoot) / 2)
+        const face = side.sign < 0 ? mag.faceA : mag.faceB
+        let bridge = 0
+        if (face) {
+          const dir = axis.clone().multiplyScalar(side.sign)
+          const along = new THREE.Vector3().fromArray(face)
+            .multiplyScalar(mmPerSceneUnit).sub(center).dot(dir)
+          if (along > 0) bridge = along
+        }
+        const dir = axis.clone().multiplyScalar(side.sign)
+        const height = bridge + side.depth + overshoot
+        offset.copy(dir).multiplyScalar((bridge + side.depth - overshoot) / 2)
 
         const cutter = makeCutter(
           M,
           center.clone().add(offset),
-          side.sign > 0 ? axis : axis.clone().negate(),
+          dir,
           radius,
-          side.depth,
+          side.depth + bridge,
           overshoot,
           hasColor,
           { getX: () => sampleColor[0], getY: () => sampleColor[1], getZ: () => sampleColor[2] },

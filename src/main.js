@@ -32,8 +32,11 @@ const state = {
   pendingMagnetA: null, // { model, localPoint, localNormal }
   pendingMagnetB: null,
   magnetPoseLockBefore: undefined,
+  pendingMagnetPose: null, // centre/axe de l'aimant en cours de création (guizmo)
   magnets: [], // logements d'aimants entre deux pièces
   selectedMagnetId: null,
+  magnetGizmoActive: false, // guizmo placé sur l'aimant sélectionné
+  magnetGizmoMode: 'translate',
   magnetDefaults: { diameter: 6, clearance: 0.2, depthA: 3, depthB: 3 },
   lastDecalModel: null,
   transformMode: 'translate',
@@ -148,7 +151,8 @@ function isMagnetMode(mode = state.pickMode) {
 // Rend les corps STL translucides pendant la pose d'aimants pour voir les faces
 // en regard et aligner les pièces ; jamais pendant un rendu PNG.
 function updateStlTransparency() {
-  const transparent = !renderInProgress && isMagnetMode() && el.magnetTransparent.checked
+  const transparent = !renderInProgress &&
+    (isMagnetMode() || isMagnetGizmoActive()) && el.magnetTransparent.checked
   for (const m of models) {
     if (m.source.type !== 'stl') continue
     const mat = m.material
@@ -300,7 +304,7 @@ let dragStart = null
 let renderInProgress = false
 
 transform.addEventListener('mouseDown', () => {
-  if (state.logoActive) return
+  if (state.logoActive || isMagnetGizmoActive()) return
   const m = state.selected
   dragStart = m ? {
     pivotPos: pivot.position.clone(),
@@ -317,6 +321,7 @@ transform.addEventListener('dragging-changed', (event) => {
 
 transform.addEventListener('objectChange', () => {
   if (state.logoActive) return applyLogoGizmo()
+  if (isMagnetGizmoActive()) return applyMagnetGizmo()
   const m = state.selected
   if (m && dragStart) {
     if (state.gizmoLocked) {
@@ -343,6 +348,7 @@ transform.addEventListener('objectChange', () => {
 transform.addEventListener('mouseUp', () => {
   dragStart = null
   if (state.logoActive) syncLogoPivot()
+  else if (isMagnetGizmoActive()) syncMagnetPivot()
   else if (state.gizmoLocked) syncPivotFromModel()
   updateGizmoFab()
   scheduleSharedLogoRebuild()
@@ -376,6 +382,7 @@ function selectLogo() {
   if (!state.sharedLogo) return
   selectModel(null)
   state.logoActive = true
+  state.magnetGizmoActive = false
   attachGizmo()
   setStatus('Logo sélectionné : G pour le déplacer, R pour le faire pivoter.')
 }
@@ -398,7 +405,76 @@ function applyLogoGizmo() {
   scheduleSharedLogoRebuild()
 }
 
+// ---------------------------------------------------------------------------
+// Guizmo de l'aimant posé : déplacer / orienter le logement sur les pièces
+// ---------------------------------------------------------------------------
+const magnetPivot = new THREE.Object3D()
+scene.add(magnetPivot)
+
+function pendingMagnetPoseFrame() {
+  if (!state.pendingMagnetPose) return null
+  return {
+    center: new THREE.Vector3().fromArray(state.pendingMagnetPose.center),
+    axis: new THREE.Vector3().fromArray(state.pendingMagnetPose.axis).normalize(),
+  }
+}
+
+function isMagnetGizmoActive() {
+  if (state.logoActive) return false
+  if (state.pickMode === 'magnetReview' && state.pendingMagnetPose) return true
+  return state.magnetGizmoActive && !state.pickMode && Boolean(selectedMagnet())
+}
+
+function syncMagnetPivot() {
+  const pose = (state.pickMode === 'magnetReview' && state.pendingMagnetPose)
+    ? pendingMagnetPoseFrame()
+    : (() => {
+      const mag = selectedMagnet()
+      return mag ? {
+        center: new THREE.Vector3().fromArray(mag.center),
+        axis: new THREE.Vector3().fromArray(mag.axis).normalize(),
+      } : null
+    })()
+  if (!pose) return
+  magnetPivot.position.copy(pose.center)
+  magnetPivot.quaternion.setFromUnitVectors(MAGNET_UP, pose.axis)
+  magnetPivot.updateMatrixWorld(true)
+}
+
+function activateMagnetGizmo() {
+  state.magnetGizmoActive = true
+  state.logoActive = false
+  attachGizmo()
+}
+
+function applyMagnetGizmo() {
+  const center = magnetPivot.position.toArray()
+  const axis = MAGNET_UP.clone().applyQuaternion(magnetPivot.quaternion).normalize().toArray()
+  if (state.pickMode === 'magnetReview' && state.pendingMagnetPose) {
+    state.pendingMagnetPose = { center, axis }
+    rebuildMagnetPreviews()
+    return
+  }
+  const mag = selectedMagnet()
+  if (!mag) return
+  mag.center = center
+  mag.axis = axis
+  rebuildMagnetPreviews()
+}
+
 function attachGizmo() {
+  updateStlTransparency()
+  if (isMagnetGizmoActive()) {
+    syncMagnetPivot()
+    transform.setSize(1.05)
+    transform.setMode(state.magnetGizmoMode)
+    transform.setSpace('local')
+    transform.showX = transform.showY = transform.showZ = true
+    transform.attach(magnetPivot)
+    updateGizmoFab()
+    return
+  }
+  transform.setSize(0.85)
   if (state.logoActive && state.sharedLogo && !state.pickMode) {
     const rotate = state.transformMode === 'rotate'
     syncLogoPivot()
@@ -414,18 +490,23 @@ function attachGizmo() {
   transform.setSpace('world')
   transform.showX = transform.showY = transform.showZ = true
   const m = state.selected
-  if (!m || !m.mesh.visible || (state.pickMode && !isMagnetMode())) {
+  if (!m || !m.mesh.visible || (state.pickMode && !isMagnetGizmoActive())) {
     transform.detach()
     updateGizmoFab()
     return
   }
+  if (isMagnetGizmoActive()) return
   syncPivotFromModel()
-  transform.setMode(state.gizmoLocked || isMagnetMode() ? state.transformMode : 'translate')
+  transform.setMode(state.gizmoLocked ? state.transformMode : 'translate')
   transform.attach(pivot)
   updateGizmoFab()
 }
 
 function setGizmoLocked(locked, silent = false) {
+  if (isMagnetGizmoActive()) {
+    if (!silent) setStatus('Le guizmo est sur l’aimant : sélectionnez une pièce pour reprendre son pivot.')
+    return
+  }
   if (isMagnetMode() && !locked) {
     if (!silent) setStatus('Pendant la pose d’un aimant, le guizmo reste verrouillé sur la pièce.')
     locked = true
@@ -491,8 +572,8 @@ el.btnPivotFace.addEventListener('click', () => {
 
 function updateGizmoFab() {
   const show = Boolean(
-    state.selected && state.selected.mesh.visible && !state.pickMode &&
-    !transform.dragging && !renderInProgress,
+    !isMagnetGizmoActive() && state.selected && state.selected.mesh.visible &&
+    !state.pickMode && !transform.dragging && !renderInProgress,
   )
   if (!show) {
     el.gizmoLockFab.classList.add('hidden')
@@ -723,6 +804,7 @@ function escapeHtml(text) {
 
 function selectModel(model) {
   state.logoActive = false
+  state.magnetGizmoActive = false
   state.selected = model
   attachGizmo()
   renderModelList()
@@ -735,6 +817,7 @@ function deleteSelected() {
 function deleteModel(model) {
   const keep = state.selected !== model ? state.selected : null
   state.logoActive = false
+  state.magnetGizmoActive = false
   transform.detach()
   scene.remove(model.mesh)
   disposeModel(model)
@@ -790,10 +873,12 @@ document.querySelectorAll('[data-mode]').forEach((btn) => {
 
 function setTransformMode(mode) {
   state.transformMode = mode
+  state.magnetGizmoMode = mode
   document.querySelectorAll('[data-mode]').forEach((b) => {
     b.classList.toggle('active', b.dataset.mode === mode)
   })
-  if (state.gizmoLocked || isMagnetMode()) transform.setMode(mode)
+  if (isMagnetGizmoActive()) attachGizmo()
+  else if (state.gizmoLocked || isMagnetMode()) transform.setMode(mode)
   if (state.pickMode && !isMagnetMode()) setPickMode(null)
   else if (isMagnetMode() || state.logoActive) attachGizmo()
 }
@@ -863,12 +948,9 @@ function setPickMode(mode) {
     if (!wasMagnet) {
       state.magnetPoseLockBefore = state.gizmoLocked
       setGizmoLocked(true, true)
-      if (!state.selected && models.length) selectModel(models[0])
     }
   } else {
     if (wasMagnet) {
-      state.pendingMagnetA = null
-      state.pendingMagnetB = null
       if (state.magnetPoseLockBefore !== undefined) {
         setGizmoLocked(state.magnetPoseLockBefore, true)
         state.magnetPoseLockBefore = undefined
@@ -877,8 +959,17 @@ function setPickMode(mode) {
     }
     state.pendingMagnetA = null
     state.pendingMagnetB = null
+    state.pendingMagnetPose = null
   }
-  if (mode !== 'magnetReview') state.pendingMagnetB = null
+  if (mode === 'magnetA' || mode === 'magnetB') {
+    state.magnetGizmoActive = false
+    state.pendingMagnetPose = null
+    if (mode === 'magnetB') state.pendingMagnetB = null
+  } else if (mode === 'magnetReview') {
+    state.magnetGizmoActive = Boolean(state.pendingMagnetPose)
+  } else {
+    state.magnetGizmoActive = false
+  }
 
   el.btnPickA.classList.toggle('pick-active', mode === 'A')
   el.btnPickB.classList.toggle('pick-active', mode === 'B')
@@ -901,9 +992,9 @@ function setPickMode(mode) {
     pivot: 'Cliquez sur une face pour y placer le pivot du guizmo.',
     logo: 'Cliquez sur une face pour placer le repère du logo multi-pièces.',
     decal: `Cliquez sur la face où appliquer le logo « ${state.pendingDecal?.name || 'SVG'} ».`,
-    magnetA: 'Aimant : cliquez sur une face de la première pièce (A). Le guizmo reste actif (G déplacer / R tourner).',
-    magnetB: 'Face A choisie. Ajustez les pièces avec le guizmo si besoin, puis cliquez une face de l’autre pièce (B).',
-    magnetReview: 'Aimant prévisualisé : ajustez les pièces avec le guizmo (G / R) et les dimensions, puis cliquez « Valider l’aimant ».',
+    magnetA: 'Aimant : cliquez sur une face de la première pièce (A).',
+    magnetB: 'Face A choisie. Cliquez sur une face de l’autre pièce (B) pour définir la direction du logement.',
+    magnetReview: 'Aimant prévisualisé : déplacez/pivotez l’aimant avec le guizmo (G / R), ajustez les dimensions, puis cliquez « Valider l’aimant ».',
   }
   if (mode) setStatus(messages[mode])
 }
@@ -1208,11 +1299,9 @@ function rebuildMagnetPreviews() {
     depthA: mag.depthA, depthB: mag.depthB,
   }))
 
-  // Aperçu en cours : suit les pièces au fil des déplacements/rotations du guizmo
-  if (isMagnetMode() && state.pendingMagnetA && state.pendingMagnetB) {
-    const A = worldMagnetPick(state.pendingMagnetA)
-    const B = worldMagnetPick(state.pendingMagnetB)
-    const frame = A && B && A.model !== B.model ? magnetFrameBetween(A, B) : null
+  // Aperçu en cours : positionné par le guizmo de l'aimant (déplaçable avant validation)
+  if (state.pickMode === 'magnetReview' && state.pendingMagnetPose) {
+    const frame = pendingMagnetPoseFrame()
     if (frame) previews.push({ ...frame, ...readMagnetFields() })
   }
 
@@ -1265,6 +1354,8 @@ function renderMagnetList() {
       state.selectedMagnetId = mag.id
       syncMagnetFields()
       renderMagnetList()
+      activateMagnetGizmo()
+      setStatus(`Aimant ${i + 1} sélectionné : G pour déplacer le logement, R pour orienter son axe.`)
     })
     el.magnetList.appendChild(item)
   })
@@ -1272,14 +1363,17 @@ function renderMagnetList() {
 }
 
 function syncMagnetUI() {
-  if (state.selectedMagnetId && !selectedMagnet()) state.selectedMagnetId = null
+  if (state.selectedMagnetId && !selectedMagnet()) {
+    state.selectedMagnetId = null
+    state.magnetGizmoActive = false
+  }
   syncMagnetFields()
   renderMagnetList()
   rebuildMagnetPreviews()
 }
 
 function addMagnetBetween(A, B) {
-  const frame = magnetFrameBetween(A, B)
+  const frame = pendingMagnetPoseFrame() || magnetFrameBetween(A, B)
   if (!frame) return
   const { center, axis } = frame
   const dims = readMagnetFields()
@@ -1289,6 +1383,8 @@ function addMagnetBetween(A, B) {
     modelB: B.model.id,
     center: center.toArray(),
     axis: axis.toArray(),
+    faceA: A.point.toArray(), // ancre de la face A pour garantir la découpe
+    faceB: B.point.toArray(), // ancre de la face B pour garantir la découpe
     ...dims,
   }
   state.magnets.push(mag)
@@ -1296,15 +1392,19 @@ function addMagnetBetween(A, B) {
   state.selectedMagnetId = mag.id
   syncMagnetUI()
   recordHistory()
-  setStatus(`Aimant #${state.magnets.length} placé entre « ${A.model.name} » et « ${B.model.name} ». Ajustez ses dimensions ci-dessus.`)
+  setStatus(`Aimant #${state.magnets.length} placé entre « ${A.model.name} » et « ${B.model.name} ».`)
 }
 
 function removeMagnet(id) {
   const i = state.magnets.findIndex((x) => x.id === id)
   if (i < 0) return
   state.magnets.splice(i, 1)
-  if (state.selectedMagnetId === id) state.selectedMagnetId = null
+  if (state.selectedMagnetId === id) {
+    state.selectedMagnetId = null
+    state.magnetGizmoActive = false
+  }
   syncMagnetUI()
+  attachGizmo()
   recordHistory()
   setStatus('Emplacement d\'aimant supprimé.')
 }
@@ -1330,8 +1430,17 @@ el.btnMagnetConfirm.addEventListener('click', () => {
   const A = worldMagnetPick(state.pendingMagnetA)
   const B = worldMagnetPick(state.pendingMagnetB)
   if (!A || !B || A.model === B.model) return
-  addMagnetBetween(A, B)
+  addMagnetBetween(A, B) // lit la pose ajustée avant setPickMode(null) qui l'efface
   setPickMode(null)
+  // Le guizmo disparaît après validation (réaffichable en cliquant l'aimant dans la liste)
+  state.selectedMagnetId = null
+  state.magnetGizmoActive = false
+  state.selected = null
+  syncMagnetUI()
+  attachGizmo()
+  renderModelList()
+  updateStlTransparency()
+  setStatus(`Aimant #${state.magnets.length} placé entre « ${A.model.name} » et « ${B.model.name} ». Cliquez-le dans la liste pour réafficher son guizmo.`)
 })
 el.magnetTransparent.addEventListener('change', () => {
   updateStlTransparency()
@@ -1428,6 +1537,14 @@ renderer.domElement.addEventListener('pointerup', (e) => {
         return
       }
       state.pendingMagnetB = pick
+      const Aw = worldMagnetPick(state.pendingMagnetA)
+      const Bw = worldMagnetPick(state.pendingMagnetB)
+      const frame = Aw && Bw && Aw.model !== Bw.model ? magnetFrameBetween(Aw, Bw) : null
+      if (!frame) {
+        setStatus('Impossible de déterminer la position de l’aimant entre ces deux faces.')
+        return
+      }
+      state.pendingMagnetPose = { center: frame.center.toArray(), axis: frame.axis.toArray() }
       setPickMode('magnetReview')
     }
     return
@@ -2313,12 +2430,14 @@ function buildProjectData() {
 }
 
 async function saveProject() {
-  await withLoader('Sauvegarde du projet…', () => {
+  if (magnetPosePending()) return
+  await withLoader('Sauvegarde du projet…', async () => {
     try {
       const data = buildProjectData()
       const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')
-      downloadJson(data, `simu-rendu-${stamp}.simu.json`)
-      setStatus(`Projet sauvegardé (${data.models.length} modèle(s)).`)
+      const res = await downloadJson(data, `simu-rendu-${stamp}.simu.json`)
+      if (!res?.canceled) setStatus(`Projet sauvegardé (${data.models.length} modèle(s)) : ${res?.filePath || res?.name}.`)
+      else setStatus('Sauvegarde annulée.')
     } catch (err) {
       console.error(err)
       setStatus(`Impossible de sauvegarder le projet : ${err.message}`)
@@ -2333,6 +2452,8 @@ function clearProject() {
   clearSharedLogoMeshes()
   state.sharedLogo = null
   state.logoActive = false
+  state.magnetGizmoActive = false
+  state.magnetPoseLockBefore = undefined
   for (const m of models) {
     scene.remove(m.mesh)
     disposeModel(m)
@@ -2344,6 +2465,7 @@ function clearProject() {
   state.pickMode = null
   state.pendingDecal = null
   state.pendingMagnetA = null
+  state.pendingMagnetB = null
   state.lastDecalModel = null
   state.magnets = []
   state.selectedMagnetId = null
@@ -2524,7 +2646,8 @@ el.projectLoadInput.addEventListener('change', (e) => {
 // ---------------------------------------------------------------------------
 el.btnRender.addEventListener('click', exportRender)
 
-function exportRender() {
+async function exportRender() {
+  if (magnetPosePending()) return
   const width = el.viewport.clientWidth
   const height = el.viewport.clientHeight
   if (!width || !height) return
@@ -2567,18 +2690,17 @@ function exportRender() {
   if (wasBadgeHidden) el.renderBadge.classList.add('hidden')
   updateGizmoFab()
 
-  const link = document.createElement('a')
   const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')
-  link.download = `simu-rendu-${stamp}.png`
-  link.href = dataUrl
-  link.click()
-  setStatus(`Rendu PNG exporté (${outW} × ${outH} px).`)
+  const res = await downloadBlob(await (await fetch(dataUrl)).blob(), `simu-rendu-${stamp}.png`)
+  if (!res?.canceled) setStatus(`Rendu PNG exporté (${outW} × ${outH} px) : ${res?.filePath || res?.name}.`)
+  else setStatus('Export PNG annulé.')
 }
 
 // ---------------------------------------------------------------------------
 // Vue 3D interactive pour le client
 // ---------------------------------------------------------------------------
 $('btn-export-viewer').addEventListener('click', async () => {
+  if (magnetPosePending()) return
   await withLoader('Génération de la vue 3D client…', async () => {
     let objects = []
     try {
@@ -2598,8 +2720,9 @@ $('btn-export-viewer').addEventListener('click', async () => {
         showDims: Boolean(state.globalScale), // sans STL, pas de taille réelle
       })
       const blob = new Blob([html], { type: 'text/html' })
-      downloadBlob(blob, `apercu-3d-${stampFile()}.html`)
-      setStatus(`Vue 3D exportée (${(blob.size / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo).`)
+      const res = await downloadBlob(blob, `apercu-3d-${stampFile()}.html`)
+      if (!res?.canceled) setStatus(`Vue 3D exportée (${(blob.size / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo) : ${res?.filePath || res?.name}.`)
+      else setStatus('Export de la vue 3D annulé.')
     } catch (err) {
       console.error(err)
       setStatus(`Impossible d'exporter la vue 3D : ${err.message}`)
@@ -2660,7 +2783,16 @@ function mergePositionGeometries(geometries) {
   return geometry
 }
 
+function magnetPosePending() {
+  if (state.pickMode === 'magnetReview') {
+    setStatus('Validez ou annulez l’aimant en cours avant d’exporter.')
+    return true
+  }
+  return false
+}
+
 async function export3mf() {
+  if (magnetPosePending()) return
   await withLoader('Génération du fichier 3MF…', async () => {
     let objects = []
     try {
@@ -2670,8 +2802,9 @@ async function export3mf() {
         return
       }
       const blob = build3mf(objects)
-      downloadBlob(blob, `simu-rendu-${stampFile()}.3mf`)
-      setStatus(`3MF exporté : ${objects.length} pièce(s) avec logos et logements d'aimants incorporés.`)
+      const res = await downloadBlob(blob, `simu-rendu-${stampFile()}.3mf`)
+      if (!res?.canceled) setStatus(`3MF exporté (${objects.length} pièce(s), ${state.magnets.length} aimant(s) découpé(s)) : ${res?.filePath || res?.name}.`)
+      else setStatus('Export 3MF annulé.')
     } catch (err) {
       console.error(err)
       setStatus(`Impossible d'exporter le 3MF : ${err.message}`)
@@ -2682,6 +2815,7 @@ async function export3mf() {
 }
 
 async function exportStl() {
+  if (magnetPosePending()) return
   await withLoader('Génération du fichier STL…', async () => {
     let objects = []
     try {
@@ -2693,8 +2827,9 @@ async function exportStl() {
       const merged = mergePositionGeometries(objects.map((o) => o.geometry))
       const blob = buildBinaryStl([merged], 'Simu Rendu')
       merged.dispose()
-      downloadBlob(blob, `simu-rendu-${stampFile()}.stl`)
-      setStatus(`STL fusionné exporté : ${objects.length} pièce(s) avec logos et logements d'aimants incorporés.`)
+      const res = await downloadBlob(blob, `simu-rendu-${stampFile()}.stl`)
+      if (!res?.canceled) setStatus(`STL fusionné exporté (${objects.length} pièce(s), ${state.magnets.length} aimant(s) découpé(s)) : ${res?.filePath || res?.name}.`)
+      else setStatus('Export STL annulé.')
     } catch (err) {
       console.error(err)
       setStatus(`Impossible d'exporter le STL : ${err.message}`)
@@ -2705,6 +2840,7 @@ async function exportStl() {
 }
 
 async function exportStlZip() {
+  if (magnetPosePending()) return
   await withLoader('Génération de l’archive STL…', async () => {
     let objects = []
     try {
@@ -2720,8 +2856,9 @@ async function exportStlZip() {
       objects.forEach((o) => o.geometry.dispose())
       objects = []
       const blob = await buildStlZip(entries)
-      downloadBlob(blob, `simu-rendu-${stampFile()}-stl.zip`)
-      setStatus(`Archive STL exportée : ${entries.length} fichier(s) avec logos et logements d'aimants incorporés.`)
+      const res = await downloadBlob(blob, `simu-rendu-${stampFile()}-stl.zip`)
+      if (!res?.canceled) setStatus(`Archive STL exportée (${entries.length} fichier(s), ${state.magnets.length} aimant(s) découpé(s)) : ${res?.filePath || res?.name}.`)
+      else setStatus('Export de l’archive STL annulé.')
     } catch (err) {
       console.error(err)
       setStatus(`Impossible d'exporter les STL : ${err.message}`)
@@ -3114,6 +3251,7 @@ if (import.meta.env.DEV) {
   window.__simuDebug = {
     getState: () => ({
       models: models.map((m) => ({
+        id: m.id,
         name: m.name,
         type: m.source.type,
         pos: m.mesh.position.toArray(),
@@ -3138,6 +3276,18 @@ if (import.meta.env.DEV) {
       pendingMagnetB: Boolean(state.pendingMagnetB),
       gizmoAttached: Boolean(transform.object),
       gizmoMode: transform.mode,
+      gizmoShow: [transform.showX, transform.showY, transform.showZ],
+      gizmoOnMagnet: transform.object === magnetPivot,
+      magnetGizmoActive: isMagnetGizmoActive(),
+      magnetGizmoPos: magnetPivot.position.toArray(),
+      magnetGizmoScreen: (() => {
+        const rect = renderer.domElement.getBoundingClientRect()
+        const p = magnetPivot.position.clone().project(camera)
+        return {
+          x: rect.left + ((p.x + 1) / 2) * rect.width,
+          y: rect.top + ((-p.y + 1) / 2) * rect.height,
+        }
+      })(),
       gizmoScreen: (() => {
         const rect = renderer.domElement.getBoundingClientRect()
         const p = pivot.position.clone().project(camera)
@@ -3150,6 +3300,45 @@ if (import.meta.env.DEV) {
       transparency: models.filter((m) => m.source.type === 'stl')
         .map((m) => ({ transparent: m.material.transparent, opacity: m.material.opacity })),
     }),
+    getGizmoHandles: () => {
+      const rect = renderer.domElement.getBoundingClientRect()
+      const picker = transform._gizmo.picker[transform.mode]
+      picker.updateMatrixWorld(true)
+      const out = []
+      picker.traverse((o) => {
+        if (!o.isMesh || !o.name) return
+        o.geometry.computeBoundingBox()
+        const p = o.geometry.boundingBox.getCenter(new THREE.Vector3())
+          .applyMatrix4(o.matrixWorld).project(camera)
+        out.push({
+          name: o.name,
+          x: rect.left + ((p.x + 1) / 2) * rect.width,
+          y: rect.top + ((-p.y + 1) / 2) * rect.height,
+        })
+      })
+      return out
+    },
+    getGizmoRingPoints: () => {
+      const rect = renderer.domElement.getBoundingClientRect()
+      const picker = transform._gizmo.picker[transform.mode]
+      picker.updateMatrixWorld(true)
+      const out = []
+      picker.traverse((o) => {
+        if (!o.isMesh || !o.name) return
+        const radius = o.geometry.parameters?.radius || 0.5
+        for (const angle of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+          const p = o.localToWorld(new THREE.Vector3(
+            Math.cos(angle) * radius, Math.sin(angle) * radius, 0,
+          )).project(camera)
+          out.push({
+            name: o.name,
+            x: rect.left + ((p.x + 1) / 2) * rect.width,
+            y: rect.top + ((-p.y + 1) / 2) * rect.height,
+          })
+        }
+      })
+      return out
+    },
     getProjectData: () => buildProjectData(),
     loadProjectData,
     getExportObjects: () => collectExportObjects(),

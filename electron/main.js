@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, shell, session } from 'electron'
+import { app, BrowserWindow, Menu, dialog, shell, session, ipcMain } from 'electron'
 import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -67,6 +67,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   })
 
@@ -147,6 +148,44 @@ function buildMenu() {
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
+
+// Boîte de dialogue « Enregistrer sous » pour tous les exports
+const exportFilters = [
+  { name: 'STL', extensions: ['stl'] },
+  { name: '3MF', extensions: ['3mf'] },
+  { name: 'Archive STL', extensions: ['zip'] },
+  { name: 'Projet Simu Rendu', extensions: ['json'] },
+  { name: 'Image PNG', extensions: ['png'] },
+  { name: 'Vue 3D HTML', extensions: ['html'] },
+  { name: 'Tous les fichiers', extensions: ['*'] },
+]
+
+ipcMain.handle('save-file', async (event, { name, base64 }) => {
+  const clean = String(name || 'export').replace(/[<>:"|?*\x00-\x1f]/g, '_')
+  const ext = path.extname(clean).toLowerCase().slice(1)
+  const filters = exportFilters.filter((f) => f.extensions.includes(ext))
+  // Mode automatique (tests uniquement) : dépôt direct dans un dossier fourni par l'environnement
+  const autoDir = process.env.SIMU_EXPORT_DIR
+  let target
+  if (autoDir) {
+    fs.mkdirSync(autoDir, { recursive: true })
+    target = path.join(autoDir, clean)
+  } else {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Enregistrer le fichier',
+      defaultPath: path.join(app.getPath('downloads'), clean),
+      filters: filters.length ? filters : exportFilters,
+    })
+    if (result.canceled || !result.filePath) return { canceled: true }
+    target = result.filePath
+  }
+  try {
+    await fs.promises.writeFile(target, Buffer.from(base64 || '', 'base64'))
+    return { canceled: false, filePath: target, name: path.basename(target) }
+  } catch (err) {
+    return { error: err.message }
+  }
+})
 
 app.whenReady().then(() => {
   // Sécurité : interdire la navigation vers des sites externes depuis l'application
